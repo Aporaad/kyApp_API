@@ -3,6 +3,7 @@
 namespace App\Support\Tailoring;
 
 use App\Support\ArabicEncoding;
+use App\Support\CuttingViewReader;
 use Illuminate\Support\Facades\DB;
 
 /**

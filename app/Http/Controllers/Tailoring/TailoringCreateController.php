@@ -385,10 +385,15 @@ class TailoringCreateController extends Controller
             'am_pm' => TailoringPolicy::AM_PM_TEXT,
             'permanent_cust' => $header['permanent_cust'] ? 1 : 0,
             'cust_known' => $finance['cust_known'] ? 1 : 0,
-            // فاتورة بلا عربون وبلا «عميل معروف» وبلا ربط عامل تُحفظ معلقة (4)
+            // فاتورة بلا عربون وبلا «عميل معروف» وبلا ربط عامل تُحفظ معلقة (4) —
+            // الحساب من بيانات الحمولة المتاحة هنا نفسها (خطأ "Undefined variable
+            // $custKnown" كان ينهار به الحفظ كله).
             // A bill with no deposit, no known customer and no worker link saves
-            // suspended (4); everything else keeps the ordinary kind.
-            'bills_kinds' => ($paid === 0.0 && ! $custKnown && ! $workerLinked)
+            // suspended (4) — computed from this payload's own data (the save used to
+            // die on "Undefined variable $custKnown").
+            'bills_kinds' => ($paid === 0.0
+                                && empty($finance['cust_known'])
+                                && ($customer['worker_type'] ?? null) === null)
                 ? 4 : TailoringPolicy::BILL_KIND,
             'branch_no' => $payload['branch_no'],
             'created_by' => $payload['created_by'],

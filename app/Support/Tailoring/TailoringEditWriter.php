@@ -650,7 +650,7 @@ final class TailoringEditWriter
         $user = $this->legacyUser($request);
         DB::connection('oracle')->update(
             'UPDATE ACCOUNTS.SALES_BILL
-                SET MANUAL_BILL_NO = :manual_no, DAT = TO_DATE(:date, \'YYYY-MM-DD\'),
+                SET MANUAL_BILL_NO = :manual_no, DAT = TO_DATE(:bill_date, \'YYYY-MM-DD\'),
                     CUST_NO = :cust_no, CUST_NAME = :cust_name, TEL_NO1 = :phone, ADDRESS = :address,
                     REF_NO = :ref_no, DETAILES = :details, TOTAL = :total, NET = :net,
                     SANF_NUMS = :pieces, AMOUNT_PAID = :paid, DIS_RATE = :discount_rate,
@@ -666,7 +666,7 @@ final class TailoringEditWriter
               WHERE BILL_NO = :bill_no AND YEAR = :year AND CUTTING_OR_SLAES = 1',
             TailoringDocumentWriter::bindings([
                 'manual_no' => $prepared['manual_no'],
-                'date' => $prepared['date'],
+                'bill_date' => $prepared['date'],
                 'cust_no' => $customer['cust_no'],
                 'cust_name' => TailoringDocumentWriter::clip($customer['cust_name'], 150),
                 'phone' => TailoringDocumentWriter::clip($customer['phone'] ?? null, 15),
