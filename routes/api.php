@@ -370,6 +370,12 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/invoices/{ohid}/pieces', [CutDeliveryController::class, 'pieces'])
             ->where('ohid', '[0-9]+');
         Route::get('/cutters', [CutDeliveryController::class, 'cutters']);
+        Route::get('/distributed', [CutDeliveryController::class, 'distributed']);
+        Route::get('/reports/det', [CutDeliveryController::class, 'reportDet']);
+        Route::get('/reports/un', [CutDeliveryController::class, 'reportUn']);
+        Route::get('/reports/qty', [CutDeliveryController::class, 'reportQty']);
+        Route::post('/{billNo}/{year}/printed', [CutDeliveryController::class, 'printed'])
+            ->where(['billNo' => '[0-9]+', 'year' => '[0-9]+']);
     });
     Route::post('/production/cut-delivery/deliver', [CutDeliveryController::class, 'deliver'])
         ->middleware('permission:prod_to_cut.deliver');

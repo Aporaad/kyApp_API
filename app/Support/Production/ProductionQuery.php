@@ -22,7 +22,9 @@ final class ProductionQuery
      */
     private const INVOICE_GROUP_BY = ' GROUP BY sb.OHID, sb.BILL_NO, sb.YEAR, sb.MANUAL_BILL_NO,
         sb.DAT, sb.CUST_NO, sb.CUST_NAME, sb.TEL_NO1, sb.BENEFICIARY_NAME,
-        sb.GROUP_NO, sb.BILLS_KINDS, sb.ORDSID, sb.BILL_TYPE, sb.TOTAL, sb.NET, sb.AMOUNT_PAID';
+        sb.GROUP_NO, sb.BILLS_KINDS, sb.ORDSID, sb.BILL_TYPE, sb.TOTAL, sb.NET, sb.AMOUNT_PAID,
+        sb.PRINT_DATE, sb.PRINT_USER, sb.CREATED_BY_NAME, sb.CREATED_ON,
+        sb.LAST_UPDATED_BY_NAME, sb.LAST_UPDATED_ON';
 
     /**
      * عدادات الأقسام الثلاثة المنفّذة — استعلامات صغيرة منفصلة أوضح من تجميع شرطي هش
@@ -187,12 +189,45 @@ final class ProductionQuery
     {
         $binds = [];
         $search = trim((string) ($filters['search'] ?? ''));
+        $sort = ($filters['sort'] ?? 'asc') === 'desc' ? 'DESC' : 'ASC';
+        $status = (string) ($filters['status'] ?? 'all');
+        $classification = (string) ($filters['classification'] ?? 'all');
 
         $where = ' FROM ACCOUNTS.SALES_BILL sb
                    JOIN ACCOUNTS.MULTI_CLOTHS mc ON mc.OHID = sb.OHID
                   WHERE mc.ORDSDID = 1
-                    AND NVL(mc.F_CANCEL, 0) = 0
-                    AND sb.BILLS_KINDS NOT IN (2, 3, 4)';
+                    AND NVL(mc.F_CANCEL, 0) = 0';
+
+        // الفلاتر تُطبَّق على الفاتورة لا على القطعة، فالفقرة تُقيَّم قبل التجميع عبر HAVING
+        // Filters apply to the bill, not the piece — hence evaluated after grouping via HAVING.
+        switch ($status) {
+            case 'approved':
+                $where .= ' AND sb.BILLS_KINDS = 1 AND sb.ORDSID >= 1';
+                break;
+
+            case 'stopped':
+                $where .= ' AND sb.BILLS_KINDS = 2';
+                break;
+
+            case 'cancelled':
+                $where .= ' AND sb.BILLS_KINDS = 3';
+                break;
+
+            case 'pending':
+                $where .= ' AND sb.BILLS_KINDS = 4';
+                break;
+
+            case 'all':
+            default:
+                $where .= ' AND sb.BILLS_KINDS NOT IN (2, 3)';
+                break;
+        }
+
+        if ($classification === 'orders') {
+            $where .= ' AND sb.BILL_TYPE = 2';
+        } elseif ($classification === 'ready') {
+            $where .= ' AND sb.BILL_TYPE = 1';
+        }
 
         $where .= $this->searchClause($binds, $search, [
             'sb.CUST_NAME',
@@ -209,9 +244,138 @@ final class ProductionQuery
                           sb.GROUP_NO, sb.BILLS_KINDS, sb.ORDSID,
                           COUNT(*) AS PIECES,
                           SUM(CASE WHEN NVL(mc.GABZOR_HAND, 0) = 1 THEN 1 ELSE 0 END) AS GABZOR_COUNT,
-                          SUM(CASE WHEN NVL(mc.TATRYZ_IN, 0) = 1 THEN 1 ELSE 0 END) AS TATRYZ_COUNT';
+                          SUM(CASE WHEN NVL(mc.TATRYZ_IN, 0) = 1 THEN 1 ELSE 0 END) AS TATRYZ_COUNT,
+                          TO_CHAR(sb.PRINT_DATE, \'YYYY-MM-DD HH24:MI\') AS PRINTED_AT,
+                          sb.PRINT_USER,
+                          sb.CREATED_BY_NAME,
+                          TO_CHAR(sb.CREATED_ON, \'YYYY-MM-DD HH24:MI\') AS CREATED_ON,
+                          sb.LAST_UPDATED_BY_NAME,
+                          TO_CHAR(sb.LAST_UPDATED_ON, \'YYYY-MM-DD HH24:MI\') AS LAST_UPDATED_ON';
 
-        return $this->page($select, $where, $binds, 'sb.DAT ASC, sb.BILL_NO ASC', $page, $limit);
+        return $this->page($select, $where, $binds, 'sb.DAT '.$sort.', sb.BILL_NO '.$sort, $page, $limit);
+    }
+
+    /**
+     * كشف الطلبات المسلَّمة للقصاصين في فترة (قالب CUTTING_TO_DET القديم)
+     * Delivered-to-cutters report for a date range (the legacy CUTTING_TO_DET template).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function cutReportDet(string $from, string $to): array
+    {
+        return DB::connection('oracle')->select(
+            'SELECT CUTTER_NO1, CUTTER_NAME,
+                    TO_CHAR(DDATE, \'DD/MM/YYYY\') AS DDATE,
+                    TO_CHAR(DAT, \'DD/MM/YYYY\') AS DAT,
+                    STYLE_NAME, QTY, MANUAL_BILL_NO, OHID, CUST_NAME, POST,
+                    ORDSTAT_NAME, OHDID
+               FROM ACCOUNTS.CUTTING_BILL_IN_CUT
+              WHERE DDATE >= TO_DATE(:fd, \'DD/MM/YYYY\')
+                AND DDATE < TO_DATE(:td, \'DD/MM/YYYY\') + 1
+              ORDER BY OHDID',
+            ['fd' => $from, 'td' => $to]
+        );
+    }
+
+    /**
+     * كشف الطلبات غير المنجَزة عند القصاصين حتى تاريخ (قالب CUTTING_TO_UN القديم)
+     * Unfinished-at-cutters report up to a date (the legacy CUTTING_TO_UN template).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function cutReportUn(string $to, ?int $cutterNo = null): array
+    {
+        $binds = ['td' => $to];
+        $where = '';
+        if ($cutterNo !== null) {
+            $where = ' AND CUTTER_NO1 = :cutter_no';
+            $binds['cutter_no'] = $cutterNo;
+        }
+
+        return DB::connection('oracle')->select(
+            'SELECT CUTTER_NO1, CUTTER_NAME,
+                    TO_CHAR(DDATE, \'DD/MM/YYYY\') AS DDATE,
+                    TO_CHAR(DAT, \'DD/MM/YYYY\') AS DAT,
+                    STYLE_NAME, QTY, MANUAL_BILL_NO, OHID, CUST_NAME, POST,
+                    ORDSTAT_NAME, OHDID, TIME1
+               FROM ACCOUNTS.CUTTING_BILL_IN_CUT
+              WHERE DDATE <= TO_DATE(:td, \'DD/MM/YYYY\')
+                AND POST = 0
+                '.$where.'
+              ORDER BY DDATE',
+            $binds
+        );
+    }
+
+    /**
+     * خلاص تسليم القصاصين حسب الموديل (قالبا CUTTING_TO_QTY و CUTTING_TO_QTY_ONE القديمان)
+     * Delivered quantities per model (the legacy CUTTING_TO_QTY / QTY_ONE templates).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function cutReportQty(string $from, string $to, ?int $cutterNo = null): array
+    {
+        $binds = ['fd' => $from, 'td' => $to];
+        $where = '';
+        if ($cutterNo !== null) {
+            $where = ' AND CUTTER_NO = :cutter_no';
+            $binds['cutter_no'] = $cutterNo;
+        }
+
+        return DB::connection('oracle')->select(
+            'SELECT CUTTER_NO, CUTTER_NAME,
+                    TO_CHAR(DDATE, \'DD/MM/YYYY\') AS DDATE,
+                    STYLE_NAME, SUM(SQTY) AS SQTY
+               FROM ACCOUNTS.CUTTER_TO_QTY
+              WHERE DDATE >= TO_DATE(:fd, \'DD/MM/YYYY\')
+                AND DDATE < TO_DATE(:td, \'DD/MM/YYYY\') + 1
+                '.$where.'
+              GROUP BY CUTTER_NO, CUTTER_NAME, DDATE, STYLE_NAME
+              ORDER BY CUTTER_NAME, DDATE, STYLE_NAME',
+            $binds
+        );
+    }
+
+    /**
+     * الأقمشة الموزَّعة على قصاص محدد — قطع المحطة 2 مع حالة إلغاء التسليم
+     * Fabrics distributed to one cutter — station-2 pieces with the delivery-cancel state.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function distributedFabrics(int $cutterNo): array
+    {
+        return DB::connection('oracle')->select(
+            'SELECT mc.OHDID, mc.OHID, mc.BILL_NO, mc.YEAR, mc.SEQ_NO1, mc.SEQ_NO,
+                    mc.STYLE_NAME, mc.CLOTH_NAME, mc.CLOTHS_COLOR,
+                    mc.CONSUMED_CLOTH_QTY_HINSH AS HINSH,
+                    mc.CONSUMED_CLOTH_QTY_YARDS AS YARDS,
+                    mc.QTY,
+                    sb.MANUAL_BILL_NO, sb.CUST_NAME,
+                    TO_CHAR(sb.DAT, \'YYYY-MM-DD\') AS DAT_ISO,
+                    TO_CHAR(sb.DAT, \'DD/MM/YYYY\') AS DAT_TXT,
+                    TO_CHAR(NVL(mc.CUTTING_DATE, ct.DDATE), \'YYYY-MM-DD\') AS DELIVERED_ISO,
+                    TO_CHAR(NVL(mc.CUTTING_DATE, ct.DDATE), \'DD/MM/YYYY\') AS DELIVERED_TXT,
+                    s.L1, s.L5,
+                    ct.CANCEL, ct.CANCEL_NOTE,
+                    TO_CHAR(ct.CANCEL_DATE, \'DD/MM/YYYY\') AS CANCEL_DATE_TXT
+               FROM ACCOUNTS.MULTI_CLOTHS mc
+               JOIN ACCOUNTS.SALES_BILL sb ON sb.OHID = mc.OHID
+               LEFT JOIN ACCOUNTS.SALES_DETAILES_SHAPES s
+                      ON s.OHID = mc.OHID AND s.SEQ_NO = mc.SEQ_NO
+               LEFT JOIN (
+                    SELECT OHDID, MAX(TR_INV_D_ID) AS LATEST_D_ID
+                      FROM ACCOUNTS.CUTING_TRANSD
+                     WHERE ORDSID = 2
+                     GROUP BY OHDID
+               ) latest ON latest.OHDID = mc.OHDID
+               LEFT JOIN ACCOUNTS.CUTING_TRANSD ct
+                      ON ct.TR_INV_D_ID = latest.LATEST_D_ID
+              WHERE mc.ORDSDID = 2
+                AND mc.CUTTER_NO1 = :cutter_no
+                AND NVL(mc.F_CANCEL, 0) = 0
+              ORDER BY mc.OHDID, mc.SEQ_NO1',
+            ['cutter_no' => $cutterNo]
+        );
     }
 
     /**
