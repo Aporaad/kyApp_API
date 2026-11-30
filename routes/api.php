@@ -387,6 +387,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/invoices', [CutReceiptController::class, 'invoices']);
         Route::get('/invoices/{ohid}/pieces', [CutReceiptController::class, 'pieces'])
             ->where('ohid', '[0-9]+');
+        Route::get('/received', [CutReceiptController::class, 'received']);
         Route::get('/reports/det', [CutReceiptController::class, 'reportDet']);
         Route::get('/reports/qty', [CutReceiptController::class, 'reportQty']);
         Route::get('/reports/qty-one', [CutReceiptController::class, 'reportQtyOne']);

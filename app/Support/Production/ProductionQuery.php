@@ -455,6 +455,50 @@ final class ProductionQuery
     }
 
     /**
+     * الأقمشة المسلَّمة من قصاص — قطع المحطة 4 (استُلمت من القص ولم تنتقل للتالي)
+     * مع حالة إلغاء الاستلام من آخر حركة ORDSID=4.
+     * Fabrics handed over by one cutter — station-4 pieces (received from cutting,
+     * not yet moved on) with the receipt-cancel state of the latest ORDSID=4 movement.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function receivedFabrics(int $cutterNo): array
+    {
+        return DB::connection('oracle')->select(
+            'SELECT mc.OHDID, mc.OHID, mc.BILL_NO, mc.YEAR, mc.SEQ_NO1, mc.SEQ_NO,
+                    mc.STYLE_NAME, mc.CLOTH_NAME, mc.CLOTHS_COLOR,
+                    mc.CONSUMED_CLOTH_QTY_HINSH AS HINSH,
+                    mc.CONSUMED_CLOTH_QTY_YARDS AS YARDS,
+                    mc.QTY,
+                    sb.MANUAL_BILL_NO, sb.CUST_NAME,
+                    TO_CHAR(sb.DAT, \'YYYY-MM-DD\') AS DAT_ISO,
+                    TO_CHAR(sb.DAT, \'DD/MM/YYYY\') AS DAT_TXT,
+                    TO_CHAR(mc.CUTTING_DATE, \'YYYY-MM-DD\') AS DELIVERED_ISO,
+                    TO_CHAR(mc.CUTTING_DATE, \'DD/MM/YYYY\') AS DELIVERED_TXT,
+                    s.L1, s.L5,
+                    ct.CANCEL, ct.CANCEL_NOTE,
+                    TO_CHAR(ct.CANCEL_DATE, \'DD/MM/YYYY\') AS CANCEL_DATE_TXT
+               FROM ACCOUNTS.MULTI_CLOTHS mc
+               JOIN ACCOUNTS.SALES_BILL sb ON sb.OHID = mc.OHID
+               LEFT JOIN ACCOUNTS.SALES_DETAILES_SHAPES s
+                      ON s.OHID = mc.OHID AND s.SEQ_NO = mc.SEQ_NO
+               LEFT JOIN (
+                    SELECT OHDID, MAX(TR_INV_D_ID) AS LATEST_D_ID
+                      FROM ACCOUNTS.CUTING_TRANSD
+                     WHERE ORDSID = 4
+                     GROUP BY OHDID
+               ) latest ON latest.OHDID = mc.OHDID
+               LEFT JOIN ACCOUNTS.CUTING_TRANSD ct
+                      ON ct.TR_INV_D_ID = latest.LATEST_D_ID
+              WHERE mc.ORDSDID = 4
+                AND mc.CUTTER_NO1 = :cutter_no
+                AND NVL(mc.F_CANCEL, 0) = 0
+              ORDER BY mc.CUTTING_DATE DESC, mc.OHDID DESC',
+            ['cutter_no' => $cutterNo]
+        );
+    }
+
+    /**
      * فواتير الاستلام من القص — القطع عند قصاص، مع حركة سارية
      * Receipt-from-cut invoices — pieces at a cutter with an open movement.
      *

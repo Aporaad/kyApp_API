@@ -46,6 +46,9 @@ final class CutReceiptController extends ProductionBaseController
             [$rows, $total] = $this->query->receiptInvoices([
                 'search' => trim((string) $request->input('search', '')),
                 'cutter_no' => $cutterNo !== null && $cutterNo > 0 ? $cutterNo : null,
+                'status' => (string) $request->input('status', 'all'),
+                'classification' => (string) $request->input('classification', 'all'),
+                'sort' => (string) $request->input('sort', 'asc'),
             ], $page, $limit);
 
             return $this->ok(
@@ -163,6 +166,28 @@ final class CutReceiptController extends ProductionBaseController
             return $this->ok($result, 'تم التراجع عن استلام '.$result['pieces'].' قطعة');
         } catch (Throwable $e) {
             return $this->handle($e, 'تعذر التراجع عن الاستلام / Failed to undo the receipt');
+        }
+    }
+
+    /**
+     * الأقمشة المسلَّمة من قصاص — المستلمة من القص والتي لم تنتقل للمرحلة التالية
+     * Fabrics handed over by one cutter — received, not yet moved on.
+     */
+    public function received(Request $request): JsonResponse
+    {
+        $cutterNo = (int) $request->input('cutter_no', 0);
+
+        if ($cutterNo < 1) {
+            return $this->fail('رقم القصاص مطلوب / The cutter number is required', 422);
+        }
+
+        try {
+            return $this->ok(
+                $this->cleanRows($this->query->receivedFabrics($cutterNo)),
+                'تم جلب الأقمشة المسلمة من القصاص / Fabrics handed over by the cutter retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب الأقمشة المسلمة / Failed to load the handed-over fabrics');
         }
     }
 
