@@ -335,7 +335,9 @@ class TailoringCreateController extends Controller
             'paid' => $paid,
             'party_account' => (int) $payload['party_account'],
             'credit_account' => (int) $finance['credit_account'],
-            'cash_account' => $paid > 0 ? (int) $finance['cash_account'] : null,
+            // حساب العربون يُحفظ دائماً كما أُرسل — العربون صفر لا يلغيه (طلب المستخدم الحرفي 2026-11-30).
+            // The deposit account is always saved as sent — a zero deposit keeps it (literal request 2026-11-30).
+            'cash_account' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
             'note' => $details,
             'cust_name' => (string) ($customer['cust_name'] ?? ''),
             'pieces' => $payload['pieces_count'],
@@ -360,7 +362,7 @@ class TailoringCreateController extends Controller
             'entry_no' => $entryNo,
             'acc_no' => (int) $payload['party_account'],
             'acc_no1' => (int) $finance['credit_account'],
-            'acc_no2' => $paid > 0 ? (int) $finance['cash_account'] : null,
+            'acc_no2' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
             'manual_bill_no' => $manualNo,
             'amount_paid' => $paid,
             // «اخذ المقاسات» يُكتب في VOUCHER_NO كما في النموذج القديم، ورقم الحوالة البنكية
@@ -420,6 +422,7 @@ class TailoringCreateController extends Controller
         // 4/5) Models then their pieces — global counters and the concat OHDID.
         $piecesCount = 0;
         $firstStkCost = null;
+        $pieceOhdidSeq = 0;
 
         foreach ($payload['models'] as $index => $model) {
             $seqNo = TailoringNumbering::nextShapeSeq();
@@ -467,6 +470,7 @@ class TailoringCreateController extends Controller
 
             foreach ($model['pieces'] as $pieceIndex => $piece) {
                 $seqNo1 = TailoringNumbering::nextPieceSeq();
+                $pieceOhdidSeq++;
 
                 TailoringDocumentWriter::insertPiece([
                     'seq_no1' => $seqNo1,
@@ -474,15 +478,7 @@ class TailoringCreateController extends Controller
                     'bill_no' => $billNo,
                     'year' => $year,
                     'ohid' => $ohid,
-                    // OHDID بترقيم القديم المقيس: لكل موديل رقم واحد تشترك به كل أقمشته
-                    // (مقيس على الفاتورة القديمة 10852: ست قطع بموديل واحد تحمل OHDID
-                    // واحداً) — الترقيم لكل قطعة كان يولّد قيماً مكررة عبر الموديلات
-                    // (2621154723 على قطعتين في فاتورة 22211).
-                    // OHDID in the measured legacy numbering: one per model shared by all
-                    // its fabrics (measured on legacy bill 10852: six pieces of one model
-                    // carry a single OHDID) — the per-piece numbering produced duplicates
-                    // across models (2621154723 on two pieces of bill 22211).
-                    'ohdid' => $ohdid,
+                    'ohdid' => TailoringNumbering::modelOhdid($ohid, $pieceOhdidSeq),
                     'sanf_no' => $piece['sanf_no'],
                     'sanf_dno' => $piece['sanf_dno'],
                     // رقم صنف المقاس للموديل كما تكتبه الصفوف القديمة (PROD_NO)
@@ -735,15 +731,18 @@ class TailoringCreateController extends Controller
         // A zero deposit without a known customer or a worker link is allowed — the
         // bill saves suspended (BILLS_KINDS=4) instead of being refused (literal).
 
-        if ($paid > 0) {
-            if (($finance['cash_account'] ?? null) === null) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'حساب الصندوق مطلوب عند وجود عربون / A cash account is required with a deposit',
-                    'errors' => ['finance.cash_account' => 'required when paid > 0'],
-                ], 422);
-            }
+        if ($paid > 0 && ($finance['cash_account'] ?? null) === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'حساب الصندوق مطلوب عند وجود عربون / A cash account is required with a deposit',
+                'errors' => ['finance.cash_account' => 'required when paid > 0'],
+            ], 422);
+        }
 
+        // حساب العربون المُرسَل يُتحقق من وجوده حتى مع عربون صفر — لا يُحفظ رقم غير موجود.
+        // A sent deposit account is existence-checked even with a zero deposit — no
+        // phantom account number is stored.
+        if (($finance['cash_account'] ?? null) !== null) {
             $cashExists = (array) DB::connection('oracle')->selectOne(
                 'SELECT ACC_NO FROM ACCOUNTS.CHART_ACC WHERE ACC_NO = :no',
                 ['no' => (int) $finance['cash_account']]

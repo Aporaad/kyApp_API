@@ -494,6 +494,7 @@ class TailoringLookupController extends Controller
     public function beneficiaries(Request $request, int $custNo): JsonResponse
     {
         $scope = (string) $request->query('scope', 'customer');
+        $search = trim((string) $request->query('q', ''));
 
         if ($custNo <= 0 && $scope !== 'all') {
             return response()->json([
@@ -505,18 +506,15 @@ class TailoringLookupController extends Controller
         try {
             if ($scope === 'all') {
                 $rows = DB::connection('oracle')->select(
-                    'SELECT * FROM (
-                        SELECT DISTINCT s.BENEFICIARYNAME AS BENEFICIARY
-                          FROM ACCOUNTS.SALES_DETAILES_SHAPES s
-                          JOIN ACCOUNTS.SALES_BILL b
-                            ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
-                         WHERE b.CUTTING_OR_SLAES = :k
-                           AND s.BENEFICIARYNAME IS NOT NULL
-                         ORDER BY BENEFICIARY
-                     ) WHERE ROWNUM <= :cap',
+                    'SELECT DISTINCT s.BENEFICIARYNAME AS BENEFICIARY
+                       FROM ACCOUNTS.SALES_DETAILES_SHAPES s
+                       JOIN ACCOUNTS.SALES_BILL b
+                         ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
+                      WHERE b.CUTTING_OR_SLAES = :k
+                        AND s.BENEFICIARYNAME IS NOT NULL
+                      ORDER BY BENEFICIARY',
                     [
                         'k' => TailoringPolicy::CUTTING_OR_SLAES,
-                        'cap' => self::MAX_ALL_BENEFICIARIES,
                     ]
                 );
             } else {
@@ -546,7 +544,9 @@ class TailoringLookupController extends Controller
                 $name = CuttingViewReader::txt($data, 'BENEFICIARY');
 
                 if ($name !== null && $name !== '') {
-                    $items[] = $name;
+                    if ($search === '' || mb_stripos($name, $search) !== false) {
+                        $items[] = $name;
+                    }
                 }
             }
 

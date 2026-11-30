@@ -398,12 +398,15 @@ final class TailoringEditWriter
         $oldModels = [];
         $oldPieces = [];
         $maxModelSuffix = 0;
+        $maxPieceSuffix = 0;
         foreach ($old['models'] as $model) {
             $oldModels[(int) $model['seq_no']] = $model;
             $suffix = self::ohdidSuffix((int) $ohid, $model['ohdid'] ?? null);
             $maxModelSuffix = max($maxModelSuffix, $suffix);
             foreach ($model['pieces'] as $piece) {
                 $oldPieces[(int) $piece['seq_no1']] = $piece;
+                $pSuffix = self::ohdidSuffix((int) $ohid, $piece['ohdid'] ?? null);
+                $maxPieceSuffix = max($maxPieceSuffix, $pSuffix);
             }
         }
 
@@ -437,12 +440,8 @@ final class TailoringEditWriter
                 if ($pieceSeq === null) {
                     $pieceSeq = TailoringNumbering::nextPieceSeq();
                     $piece['seq_no1'] = $pieceSeq;
-                    // OHDID بترقيم القديم المقيس: كل أقمشة الموديل تشترك برقم الموديل
-                    // نفسه (مقيس على فاتورة قديمة: ست قطع بموديل واحد بـOHDID واحداً)
-                    // OHDID in the measured legacy numbering: every fabric of the model
-                    // shares the model's own number (measured on a legacy bill: six
-                    // pieces of one model carrying one OHDID).
-                    $piece['ohdid'] = $model['ohdid'];
+                    $maxPieceSuffix++;
+                    $piece['ohdid'] = TailoringNumbering::modelOhdid($ohid, $maxPieceSuffix);
                     $this->insertPiece($piece, $seqNo, $model, $old);
                 } else {
                     $this->updatePiece($piece, $seqNo, $model, $oldPieces[$pieceSeq], $old);
@@ -691,7 +690,9 @@ final class TailoringEditWriter
                 'select1' => $finance['select1'],
                 'acc_no' => $finance['acc_no'] ?? $prepared['party_account'],
                 'acc_no1' => $finance['credit_account'],
-                'acc_no2' => $finance['paid'] > 0 ? $finance['cash_account'] : null,
+                // حساب العربون يُحفظ دائماً كما أُرسل — العربون صفر لا يلغيه (طلب المستخدم الحرفي 2026-11-30).
+                // The deposit account is always saved as sent — a zero deposit keeps it (literal request 2026-11-30).
+                'acc_no2' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
                 'transfer_no' => $finance['transfer_no'],
                 'transfer_through' => $finance['transfer_through'],
                 'permanent' => $header['permanent_cust'] ? 1 : 0,
