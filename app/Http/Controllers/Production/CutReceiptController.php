@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -163,5 +164,152 @@ final class CutReceiptController extends ProductionBaseController
         } catch (Throwable $e) {
             return $this->handle($e, 'تعذر التراجع عن الاستلام / Failed to undo the receipt');
         }
+    }
+
+    /**
+     * كشف الطلبات المستلمه من القصاصين في فترة (CUTTING_TO_DET)
+     * Received-from-cutters report over a range (CUTTING_TO_DET).
+     */
+    public function reportDet(Request $request): JsonResponse
+    {
+        try {
+            [$from, $to] = $this->range($request);
+            $rows = $this->query->cutReportDet($from, $to);
+
+            return $this->ok(
+                $this->cleanRows($rows),
+                'تم جلب كشف الطلبات المستلمة من القصاصين / Received-from-cutters report retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب كشف الاستلام / Failed to load the receipt report');
+        }
+    }
+
+    /**
+     * خلاص استلام القصاصين حسب الموديل (CUTTING_TO_QTY)
+     * Received quantities per model (CUTTING_TO_QTY).
+     */
+    public function reportQty(Request $request): JsonResponse
+    {
+        $cutterNo = $request->input('cutter_no');
+
+        try {
+            [$from, $to] = $this->range($request);
+            $rows = $this->query->cutReportQty(
+                $from,
+                $to,
+                $cutterNo !== null && $cutterNo !== '' ? (int) $cutterNo : null
+            );
+
+            return $this->ok(
+                $this->cleanRows($rows),
+                'تم جلب خلاص الاستلام حسب الموديل / Received quantities-per-model report retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب خلاص الاستلام / Failed to load the receipt quantity report');
+        }
+    }
+
+    /**
+     * خلاص استلام قصاص واحد — رصيد مرحّل وحركات الفترة (CUTTING_FROM_QTY_ONE)
+     * One-cutter receipt summary (CUTTING_FROM_QTY_ONE).
+     */
+    public function reportQtyOne(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'cutter_no' => ['required', 'integer', 'min:1'],
+        ]);
+
+        if ($validator->fails()) {
+            return $this->fail('رقم القصاص مطلوب / The cutter number is required', 422,
+                $validator->errors()->toArray());
+        }
+
+        try {
+            [$from, $to] = $this->range($request);
+            $rows = $this->query->cutReceiptReportQtyOne($from, $to, (int) $request->input('cutter_no'));
+
+            return $this->ok(
+                $this->cleanRows($rows),
+                'تم جلب خلاص استلام القصاص / One-cutter receipt summary retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب خلاص استلام القصاص / Failed to load the one-cutter receipt summary');
+        }
+    }
+
+    /**
+     * كشف الطلبات المنجَزة للقصاصين في فترة (CUTTING_FROM_DONE_AMT)
+     * Finished-at-cutters report for a range (CUTTING_FROM_DONE_AMT).
+     */
+    public function reportDone(Request $request): JsonResponse
+    {
+        $cutterNo = $request->input('cutter_no');
+
+        try {
+            [$from, $to] = $this->range($request);
+            $rows = $this->query->cutReceiptReportDone(
+                $from,
+                $to,
+                $cutterNo !== null && $cutterNo !== '' ? (int) $cutterNo : null
+            );
+
+            return $this->ok(
+                $this->cleanRows($rows),
+                'تم جلب كشف الطلبات المنجزة / Finished-orders report retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب كشف المنجز / Failed to load the finished report');
+        }
+    }
+
+    /**
+     * كشف الطلبات غير المنجَزة حتى تاريخ (CUTTING_TO_UN)
+     * Unfinished-orders report up to a date (CUTTING_TO_UN).
+     */
+    public function reportUn(Request $request): JsonResponse
+    {
+        $cutterNo = $request->input('cutter_no');
+
+        try {
+            $to = $this->dateParam($request, 'to');
+            $rows = $this->query->cutReportUn(
+                $to,
+                $cutterNo !== null && $cutterNo !== '' ? (int) $cutterNo : null
+            );
+
+            return $this->ok(
+                $this->cleanRows($rows),
+                'تم جلب كشف الطلبات غير المنجزة / Unfinished report retrieved'
+            );
+        } catch (Throwable $e) {
+            return $this->handle($e, 'تعذر جلب كشف غير المنجز / Failed to load the unfinished report');
+        }
+    }
+
+    /**
+     * فترة من تاريخين بصيغة DD/MM/YYYY — التحقق مع رسالة عربية
+     * A from/to range in DD/MM/YYYY — validated with an Arabic message.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function range(Request $request): array
+    {
+        return [$this->dateParam($request, 'from'), $this->dateParam($request, 'to')];
+    }
+
+    /**
+     * تاريخ مفرد بصيغة DD/MM/YYYY
+     * A single DD/MM/YYYY date parameter.
+     */
+    private function dateParam(Request $request, string $key): string
+    {
+        $value = (string) $request->input($key, '');
+
+        if (! preg_match('/^\d{2}\/\d{2}\/\d{4}$/', $value)) {
+            throw new InvalidArgumentException('التاريخ مطلوب بصيغة DD/MM/YYYY في الحقل '.$key);
+        }
+
+        return $value;
     }
 }

@@ -146,6 +146,19 @@ class ArabicEncoding
             return $str;
         }
 
+        // Windows-1256 لا يحوي الأرقام العربية-الهندية (٠-٩ / ۰-۹)، وiconv مع //IGNORE
+        // يحذفها صامتةً — فاسم مثل "عميل وهمي للتجارب٢" يُخزَّن ويُطابَق بدونه. النظام
+        // القديم يكتب الأرقام ASCII، لذا تُحوَّل هنا قبل التحويل ترميزياً.
+        // Windows-1256 has no Arabic-Indic digits (٠-٩ / ۰-۹) and iconv //IGNORE drops
+        // them silently — a name like "عميل وهمي للتجارب٢" is stored and matched without
+        // the digit. The legacy system types digits as ASCII, so transliterate first.
+        $str = strtr($str, [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
+
         $res = '';
         $cp1256Bytes = @iconv('UTF-8', 'Windows-1256//IGNORE', $str);
         if ($cp1256Bytes !== false && $cp1256Bytes !== '') {
