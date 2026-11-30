@@ -421,6 +421,11 @@ final class TailoringEditWriter
                 $model['ohdid'] = TailoringNumbering::modelOhdid($ohid, $maxModelSuffix);
                 $this->insertShape($model, $old);
             } else {
+                // الموديل الموجود لا يرسل OHDID من العميل؛ نستعيده من الصف المخزّن
+                // كي ترثه القطع المضافة دون إنشاء معرّف فرعي جديد أو فارغ.
+                // An existing model does not send OHDID from the client; restore it from
+                // the stored row so added pieces inherit it instead of a new or null id.
+                $model['ohdid'] = $oldModels[$seqNo]['ohdid'] ?? null;
                 $this->updateShape($model, $old);
             }
             $keepModels[$seqNo] = true;
