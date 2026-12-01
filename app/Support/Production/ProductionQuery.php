@@ -263,7 +263,7 @@ final class ProductionQuery
             $select,
             $where,
             $binds,
-            'CASE WHEN NVL(sb.BILLS_KINDS, 1) = 2 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            'CASE WHEN NVL(sb.URGENT, 0) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
             $page,
             $limit
         );
@@ -569,7 +569,7 @@ final class ProductionQuery
         } elseif ($classification === 'orders' || $classification === 'detail') {
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 5';
         } elseif ($classification === 'urgent') {
-            $where .= ' AND NVL(sb.BILLS_KINDS, 1) = 2';
+            $where .= ' AND NVL(sb.URGENT, 0) = 1';
         }
 
         if ($cutterNo !== null) {
@@ -607,7 +607,7 @@ final class ProductionQuery
             $select,
             $where,
             $binds,
-            'CASE WHEN NVL(sb.BILLS_KINDS, 1) = 2 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            'CASE WHEN NVL(sb.URGENT, 0) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
             $page,
             $limit
         );
