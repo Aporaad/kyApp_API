@@ -268,7 +268,6 @@ final class ProductionLineWriter
                       WHERE OHDID = :ohdid AND ORDSDID = 1',
                     [
                         'dat' => $date,
-                        'cutter_id' => $cutterNo,
                         'cutter_price' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
@@ -427,7 +426,6 @@ final class ProductionLineWriter
                       WHERE OHDID = :ohdid AND ORDSDID = 2',
                     [
                         'dat' => $date,
-                        'cutter_id' => $cutterNo,
                         'cutter_price' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
