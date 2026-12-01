@@ -726,16 +726,17 @@ final class ProductionLineWriter
 
             $found = DB::connection('oracle')->select($sql, $binds);
 
-            if ($requested !== [] && count($found) !== count($requested)) {
-                throw new ProductionConflictException(
-                    'بعض القطع لم تعد في الحالة المتوقعة، حدّث القائمة.',
-                    [
-                        'ohid' => $ohid,
-                        'requested' => count($requested),
-                        'found' => count($found),
-                        'expected' => $expected,
-                    ]
-                );
+            if ($requested !== []) {
+                $foundOhdids = array_unique(array_map(
+                    fn ($row): int => (int) $this->value($row, 'OHDID'),
+                    $found
+                ));
+                if (count($foundOhdids) !== count($requested)) {
+                    throw new ProductionConflictException(
+                        'بعض القطع لم تعد في الحالة المتوقعة، حدّث القائمة.',
+                        ['ohid' => $ohid, 'requested' => count($requested), 'found' => count($found), 'expected' => $expected]
+                    );
+                }
             }
 
             if ($found === []) {
@@ -889,7 +890,7 @@ final class ProductionLineWriter
                 'mid' => $data['mid'],
                 'bill_no' => $data['bill_no'],
                 'year' => $data['year'],
-                'dat' => $data['date'],
+                'dat' => $data['date'] ?? $data['dat'],
                 'dept_store' => $data['dept'],
                 'details' => $data['details'],
                 'pieces' => $data['pieces'],
@@ -925,7 +926,7 @@ final class ProductionLineWriter
                 'bill_no' => $data['bill_no'],
                 'year' => $data['year'],
                 'typeno' => $data['type'],
-                'dat' => $data['date'],
+                'dat' => $data['date'] ?? $data['dat'],
                 'dept_id' => $data['dept'],
                 'dept_store' => $data['dept'],
                 'detail' => $data['detail'],
