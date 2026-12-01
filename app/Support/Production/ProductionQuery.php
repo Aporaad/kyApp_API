@@ -263,7 +263,7 @@ final class ProductionQuery
             $select,
             $where,
             $binds,
-            'CASE WHEN NVL(sb.URGENT, 0) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            'CASE WHEN MAX(NVL(sb.URGENT, 0)) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
             $page,
             $limit
         );
@@ -607,7 +607,7 @@ final class ProductionQuery
             $select,
             $where,
             $binds,
-            'CASE WHEN NVL(sb.URGENT, 0) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            'CASE WHEN MAX(NVL(sb.URGENT, 0)) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
             $page,
             $limit
         );
