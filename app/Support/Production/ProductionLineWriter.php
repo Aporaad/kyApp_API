@@ -728,7 +728,7 @@ final class ProductionLineWriter
 
             if ($requested !== []) {
                 $foundOhdids = array_unique(array_map(
-                    fn ($row): int => (int) $this->value($row, 'OHDID'),
+                    fn ($row): int => (int) $this->value((array) $row, 'OHDID'),
                     $found
                 ));
                 if (count($foundOhdids) !== count($requested)) {
