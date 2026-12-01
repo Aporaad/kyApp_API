@@ -232,6 +232,8 @@ final class ProductionQuery
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 6';
         } elseif ($classification === 'orders' || $classification === 'detail') {
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 5';
+        } elseif ($classification === 'urgent') {
+            $where .= ' AND NVL(sb.urgent, 1) = 1';
         }
 
         $where .= $this->searchClause($binds, $search, [
@@ -257,7 +259,14 @@ final class ProductionQuery
                           sb.LAST_UPDATED_BY_NAME,
                           TO_CHAR(sb.LAST_UPDATED_ON, \'YYYY-MM-DD HH24:MI\') AS LAST_UPDATED_ON';
 
-        return $this->page($select, $where, $binds, 'sb.DAT '.$sort.', sb.BILL_NO '.$sort, $page, $limit);
+        return $this->page(
+            $select,
+            $where,
+            $binds,
+            'CASE WHEN NVL(sb.BILLS_KINDS, 1) = 2 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            $page,
+            $limit
+        );
     }
 
     /**
@@ -559,6 +568,8 @@ final class ProductionQuery
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 6';
         } elseif ($classification === 'orders' || $classification === 'detail') {
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 5';
+        } elseif ($classification === 'urgent') {
+            $where .= ' AND NVL(sb.BILLS_KINDS, 1) = 2';
         }
 
         if ($cutterNo !== null) {
@@ -592,7 +603,14 @@ final class ProductionQuery
                           MAX(ROUND(SYSDATE - NVL(mc.CUTTING_DATE, mv.FIRST_D))) AS OLDEST_DAYS,
                           MAX(mc.CUTTER_NO1) AS CUTTER_NO';
 
-        return $this->page($select, $where, $binds, 'sb.DAT '.$sort.', sb.BILL_NO '.$sort, $page, $limit);
+        return $this->page(
+            $select,
+            $where,
+            $binds,
+            'CASE WHEN NVL(sb.BILLS_KINDS, 1) = 2 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort,
+            $page,
+            $limit
+        );
     }
 
     /**
@@ -669,6 +687,7 @@ final class ProductionQuery
         return DB::connection('oracle')->select(
             'SELECT CUTTER_NO, CUTTER_NAME, CUTTER_PHONE1, CUTTER_STATUS
                FROM ACCOUNTS.CUTTER
+              WHERE NVL(CUTTER_STATUS, 0) = 1
               ORDER BY CUTTER_NAME'
         );
     }
@@ -702,6 +721,7 @@ final class ProductionQuery
                      GROUP BY mc.CUTTER_NO1
                ) t
                JOIN ACCOUNTS.CUTTER c ON c.CUTTER_NO = t.NO
+              WHERE NVL(c.CUTTER_STATUS, 0) = 1
               ORDER BY t.PIECES DESC, c.CUTTER_NAME'
         );
     }

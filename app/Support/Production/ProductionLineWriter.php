@@ -760,7 +760,7 @@ final class ProductionLineWriter
             }
 
             $requestedTotal += count($found);
-            if ($requestedTotal > (int) config('production.limits.max_pieces', 200)) {
+            if ($requestedTotal > (int) config('production.limits.max_pieces', 300)) {
                 throw new \InvalidArgumentException('عدد القطع في العملية يتجاوز الحد المسموح.');
             }
         }
