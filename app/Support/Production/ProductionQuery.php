@@ -233,7 +233,7 @@ final class ProductionQuery
         } elseif ($classification === 'orders' || $classification === 'detail') {
             $where .= ' AND NVL(ca.GROUP_ID, 5) = 5';
         } elseif ($classification === 'urgent') {
-            $where .= ' AND NVL(sb.urgent, 1) = 1';
+            $where .= ' AND NVL(sb.URGENT, 0) = 1';
         }
 
         $where .= $this->searchClause($binds, $search, [
