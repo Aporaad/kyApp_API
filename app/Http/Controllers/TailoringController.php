@@ -110,7 +110,16 @@ class TailoringController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $search = trim((string) ($request->input('search') ?? ''));
+        // الأرقام العربية المشرقية تُطبَّع إلى لاتينية أولاً — الهاتف والأرقام تُخزَّن لاتينياً
+        // والكيبورد العربي يكتبها مشرقية، وبلا تطبيع يفشل البحث كلياً.
+        // Arabic-Indic digits normalize to Latin first — phones and numbers are stored Latin
+        // while an Arabic keyboard types Eastern ones; without this search never matches.
+        $search = strtr(trim((string) ($request->input('search') ?? '')), [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
         $limit = (int) ($request->input('limit') ?? self::DEFAULT_LIMIT);
         $limit = max(1, min($limit, self::MAX_LIMIT));
         $page = max((int) ($request->input('page') ?? 1), 1);
@@ -852,13 +861,17 @@ class TailoringController extends Controller
             $bindings['search_beneficiary'] = '%'.($oracleSearch ?? $search).'%';
 
             // أرقام الفواتير: الرقم الداخلي والرقم اليدوي المطبوع على الكرت.
-            // Bill numbers: the internal number and the manual number printed on the card.
+            // Bill numbers: the internal number, the manual number printed on the card,
+            // and the order number (OHID) — the last one lives on SALES_BILL, not the view,
+            // so it is reached through the shared indexed EXISTS wrapper.
             if (is_numeric($search)) {
-                $conditions[] = 'MAX(CASE WHEN v.BILL_NO = :search_bill_no
-                                            OR v.MANUAL_BILL_NO = :search_manual_no
-                                       THEN 1 ELSE 0 END) = 1';
+                $conditions[] = 'MAX(CASE WHEN v.BILL_NO = :search_bill_no'
+                    .' OR v.MANUAL_BILL_NO = :search_manual_no'
+                    .' OR '.$this->salesBillExists('s.OHID = :search_ohid')
+                    .' THEN 1 ELSE 0 END) = 1';
                 $bindings['search_bill_no'] = (int) $search;
                 $bindings['search_manual_no'] = (int) $search;
+                $bindings['search_ohid'] = (int) $search;
             }
         }
 

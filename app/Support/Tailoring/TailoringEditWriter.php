@@ -70,7 +70,6 @@ final class TailoringEditWriter
             $this->applyHeader($prepared, $old, $request);
             $this->applySalesDetail($prepared, $old);
 
-            $preserve = $this->mustPreserveJournal($old);
             TailoringFinancialUpdate::apply(
                 $old,
                 $prepared['finance'],
@@ -78,8 +77,7 @@ final class TailoringEditWriter
                 (string) $prepared['date'],
                 (int) $prepared['manual_no'],
                 (int) $prepared['customer']['cust_no'],
-                (string) $prepared['customer']['cust_name'],
-                $preserve
+                (string) $prepared['customer']['cust_name']
             );
             $this->touchAudit($old, $request);
 
@@ -144,8 +142,7 @@ final class TailoringEditWriter
                 (string) $old['identity']['date'],
                 (int) $old['identity']['manual_bill_no'],
                 (int) $old['header']['cust_no'],
-                (string) $old['header']['cust_name'],
-                $this->mustPreserveJournal($old)
+                (string) $old['header']['cust_name']
             );
             $this->touchAudit($old, $request);
 
@@ -888,20 +885,6 @@ final class TailoringEditWriter
             'SELECT COUNT(*) AS N FROM ACCOUNTS.MULTI_CLOTHS WHERE BILL_NO = :bill AND YEAR = :year',
             ['bill' => $billNo, 'year' => $year]
         ));
-    }
-
-    private function mustPreserveJournal(array $snapshot): bool
-    {
-        if ($snapshot['capability']['cutting_handover_reached']) {
-            return true;
-        }
-        foreach ($snapshot['external_links'] as $table => $count) {
-            if ($table !== 'entry_audit' && (int) $count > 0) {
-                return true;
-            }
-        }
-
-        return ! TailoringFinancialUpdate::matchesInvoice($snapshot);
     }
 
     private function touchAudit(array $old, Request $request): void

@@ -10,10 +10,12 @@ use Illuminate\Support\Facades\DB;
  * تحديث الجانب المالي لفاتورة التفصيل في جميع المراحل.
  * The tailoring invoice financial updater, available in every workflow stage.
  *
- * ── قبل «تسليم للقص» يمكن إعادة بناء أطراف الفاتورة القياسية؛ بعدها أو عند
- *    وجود ارتباط خارجي تُحفظ السطور التاريخية وتُضاف أسطر تعديل بالفارق.
- * ── Before cutting handover, standard invoice lines may be rebuilt. Afterwards,
- *    or with external links, history is preserved and delta lines are appended.
+ * ── التعديل المالي يستبدل حركات الفاتورة في القيد دائماً: تُحذف حركات القيد القديمة
+ *    المملوكة للفاتورة وتُكتب الحركات المعدلة الجديدة مكانها — لا أسطر فارق ولا تسوية
+ *    إضافية (طلب المستخدم الحرفي).
+ * ── A financial edit always replaces the invoice's journal lines: the old invoice-owned
+ *    lines are deleted and the modified lines are written in their place — no delta
+ *    or settlement lines (literal request).
  */
 final class TailoringFinancialUpdate
 {
@@ -28,8 +30,7 @@ final class TailoringFinancialUpdate
         ?string $date,
         int $manualNo,
         int $custNo,
-        string $custName,
-        bool $preserveHistory
+        string $custName
     ): void {
         $entryNo = (int) $oldSnapshot['identity']['entry_no'];
         if ($entryNo <= 0) {
@@ -58,70 +59,25 @@ final class TailoringFinancialUpdate
         $oldFinance = $oldSnapshot['finance'];
         $oldManual = (int) $oldSnapshot['identity']['manual_bill_no'];
         $oldCustNo = (int) $oldSnapshot['header']['cust_no'];
-        $oldCustName = (string) $oldSnapshot['header']['cust_name'];
         $newFinance = array_merge($oldFinance, $newFinance);
         $affectedAccounts = [];
 
-        if ($preserveHistory) {
-            $oldActual = self::ownedLines($oldSnapshot, $oldManual, $oldCustNo);
-            if ($oldManual !== $manualNo || $oldCustNo !== $custNo) {
-                DB::connection('oracle')->update(
-                    'UPDATE ACCOUNTS.ENTRY_SUB SET INVOICE_NO = :manual, GIVING = :cust
-                      WHERE ENTRY_NO = :entry_no AND (INVOICE_NO = :old_manual OR GIVING = :old_cust)',
-                    [
-                        'manual' => $manualNo, 'cust' => $custNo, 'entry_no' => $entryNo,
-                        'old_manual' => $oldManual, 'old_cust' => $oldCustNo,
-                    ]
-                );
-            }
-            $actualByAccount = [];
-            foreach ($oldActual as $line) {
-                $account = (int) CuttingViewReader::num($line, 'ACC_NO');
-                $actualByAccount[$account] ??= ['amount' => 0.0, 'seq_price' => null];
-                $actualByAccount[$account]['amount'] += (float) CuttingViewReader::num($line, 'ENTRY_MNT');
-                $actualByAccount[$account]['seq_price'] = CuttingViewReader::num($line, 'SEQ_PRICE')
-                    ?? $actualByAccount[$account]['seq_price'];
-            }
-            $newByAccount = [];
-            foreach (self::targetLines($newFinance, $manualNo, $custNo, $custName) as $line) {
-                $account = (int) $line['acc_no'];
-                $newByAccount[$account] ??= ['amount' => 0.0, 'seq_price' => null, 'details' => $line['details']];
-                $newByAccount[$account]['amount'] += (float) $line['amount'];
-                $newByAccount[$account]['seq_price'] = $line['seq_price'];
-                $newByAccount[$account]['details'] = $line['details'];
-            }
-            foreach (array_unique(array_merge(array_keys($actualByAccount), array_keys($newByAccount))) as $account) {
-                $oldAmount = (float) ($actualByAccount[$account]['amount'] ?? 0);
-                $newAmount = (float) ($newByAccount[$account]['amount'] ?? 0);
-                $delta = round($newAmount - $oldAmount, 2);
-                if (abs($delta) < 0.01) {
-                    continue;
-                }
-                self::appendLine(
-                    $entryNo,
-                    $account,
-                    $delta,
-                    $newByAccount[$account]['seq_price'] ?? $actualByAccount[$account]['seq_price'] ?? null,
-                    $manualNo,
-                    $custNo,
-                    $newByAccount[$account]['details'] ?? 'تعديل فاتورة تفصيل'
-                );
-                $affectedAccounts[$account] = true;
-            }
-        } else {
-            foreach (self::ownedLines($oldSnapshot, $oldManual, $oldCustNo) as $line) {
-                $affectedAccounts[(int) CuttingViewReader::num($line, 'ACC_NO')] = true;
-            }
-            DB::connection('oracle')->delete(
-                'DELETE FROM ACCOUNTS.ENTRY_SUB
-                  WHERE ENTRY_NO = :entry_no
-                    AND (INVOICE_NO = :invoice_no OR GIVING = :cust_no)',
-                ['entry_no' => $entryNo, 'invoice_no' => $oldManual, 'cust_no' => $oldCustNo]
-            );
-            foreach (self::targetLines($newFinance, $manualNo, $custNo, $custName) as $line) {
-                self::appendLine($entryNo, $line['acc_no'], $line['amount'], $line['seq_price'], $manualNo, $custNo, $line['details']);
-                $affectedAccounts[(int) $line['acc_no']] = true;
-            }
+        // الاستبدال الحرفي: حركات الفاتورة القديمة في القيد تُحذف، والحركات المعدلة
+        // الجديدة تُكتب مكانها فقط — بلا أسطر فارق ولا تسوية إضافية.
+        // Literal replacement: the bill's old journal lines are deleted and the modified
+        // lines are written in their place — no delta or settlement lines.
+        foreach (self::ownedLines($oldSnapshot, $oldManual, $oldCustNo) as $line) {
+            $affectedAccounts[(int) CuttingViewReader::num($line, 'ACC_NO')] = true;
+        }
+        DB::connection('oracle')->delete(
+            'DELETE FROM ACCOUNTS.ENTRY_SUB
+              WHERE ENTRY_NO = :entry_no
+                AND (INVOICE_NO = :invoice_no OR GIVING = :cust_no)',
+            ['entry_no' => $entryNo, 'invoice_no' => $oldManual, 'cust_no' => $oldCustNo]
+        );
+        foreach (self::targetLines($newFinance, $manualNo, $custNo, $custName) as $line) {
+            self::appendLine($entryNo, $line['acc_no'], $line['amount'], $line['seq_price'], $manualNo, $custNo, $line['details']);
+            $affectedAccounts[(int) $line['acc_no']] = true;
         }
 
         self::rebalance($entryNo, array_keys($affectedAccounts));

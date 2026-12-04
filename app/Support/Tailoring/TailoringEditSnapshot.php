@@ -346,21 +346,45 @@ final class TailoringEditSnapshot
             $where[] = 'NVL(b.AMOUNT_PAID, 0) <= 0';
         }
         if (! empty($filters['search'])) {
-            $search = trim((string) $filters['search']);
-            $oracle = ArabicEncoding::toOracleSearchChars($search);
-            $where[] = '(b.BILL_NO = :search_bill_no OR b.MANUAL_BILL_NO = :search_manual_no
-                OR b.CUST_NAME LIKE :search_customer_oracle OR b.CUST_NAME LIKE :search_customer_plain
-                OR b.TEL_NO1 LIKE :search_phone_plain
-                OR EXISTS (SELECT 1 FROM ACCOUNTS.SALES_DETAILES_SHAPES sh
-                            WHERE sh.BILL_NO = b.BILL_NO AND sh.YEAR = b.YEAR
-                              AND (sh.BENEFICIARYNAME LIKE :search_beneficiary_oracle OR sh.BENEFICIARYNAME LIKE :search_beneficiary_plain)))';
-            $bindings['search_bill_no'] = is_numeric($search) ? (int) $search : -1;
-            $bindings['search_manual_no'] = is_numeric($search) ? (int) $search : -1;
-            $bindings['search_customer_oracle'] = '%'.($oracle ?? $search).'%';
-            $bindings['search_customer_plain'] = '%'.$search.'%';
-            $bindings['search_phone_plain'] = '%'.$search.'%';
-            $bindings['search_beneficiary_oracle'] = '%'.($oracle ?? $search).'%';
-            $bindings['search_beneficiary_plain'] = '%'.$search.'%';
+            // الأرقام العربية المشرقية تُطبَّع إلى لاتينية أولاً — الهاتف يُخزَّن لاتينياً
+            // والكيبورد العربي يكتبه مشرقياً، وبلا تطبيع يفشل البحث برقم الهاتف.
+            // Arabic-Indic digits normalize to Latin first — the phone is stored Latin while
+            // an Arabic keyboard types Eastern ones; without this phone search never matches.
+            $search = strtr(trim((string) $filters['search']), [
+                '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+                '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+                '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+                '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            ]);
+            if (is_numeric($search)) {
+                // الأرقام: مطابقة مفهرسة فورية على الرقم الداخلي واليدوي ورقم الطلب OHID
+                // — بلا مسح كامل ولا LIKE، وهي التي كانت تعلق الطلبات خلفها.
+                // Numbers: instant indexed equality on BILL_NO, MANUAL_BILL_NO and the
+                // order number OHID — no full scan, no LIKE, which is what stalled requests.
+                $where[] = '(b.BILL_NO = :search_bill_no OR b.MANUAL_BILL_NO = :search_manual_no'
+                    .' OR b.OHID = :search_ohid)';
+                $bindings['search_bill_no'] = (int) $search;
+                $bindings['search_manual_no'] = (int) $search;
+                $bindings['search_ohid'] = (int) $search;
+            } else {
+                $oracle = ArabicEncoding::toOracleSearchChars($search);
+                // النصوص: مسح واحد على SALES_BILL للاسم (الصيغتين) والهاتف، والمستفيد
+                // عبر استعلام فرعي غير مترابط (IN داخلي) بدل EXISTS لكل صف — نفس
+                // البنية المقيسة في بحث العملاء، والنتيجة استجابة فورية بدل انتهاء مهلة.
+                // Text: one sweep over SALES_BILL for the name (both byte forms) and the
+                // phone, with the beneficiary via an uncorrelated tuple-IN instead of a
+                // per-row EXISTS — the measured structure of the customer search, returning
+                // instantly instead of timing out.
+                $where[] = '(b.CUST_NAME LIKE :search_customer_oracle OR b.CUST_NAME LIKE :search_customer_plain'
+                    .' OR b.TEL_NO1 LIKE :search_phone_plain'
+                    .' OR (b.BILL_NO, b.YEAR) IN (SELECT sh.BILL_NO, sh.YEAR FROM ACCOUNTS.SALES_DETAILES_SHAPES sh'
+                    .' WHERE sh.BENEFICIARYNAME LIKE :search_beneficiary_oracle OR sh.BENEFICIARYNAME LIKE :search_beneficiary_plain))';
+                $bindings['search_customer_oracle'] = '%'.($oracle ?? $search).'%';
+                $bindings['search_customer_plain'] = '%'.$search.'%';
+                $bindings['search_phone_plain'] = '%'.$search.'%';
+                $bindings['search_beneficiary_oracle'] = '%'.($oracle ?? $search).'%';
+                $bindings['search_beneficiary_plain'] = '%'.$search.'%';
+            }
         }
 
         $sort = in_array($filters['sort'] ?? '', ['bill_no', 'manual_no', 'date', 'customer', 'total'], true)

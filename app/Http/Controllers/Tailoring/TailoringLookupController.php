@@ -307,9 +307,18 @@ class TailoringLookupController extends Controller
             // or a free-text search.
             $custFilter = '';
 
+            // الفرع الافتراضي — مقاسات العميل نفسه حصراً: الموديلات بلا مستفيد.
+            // مقاسات المستفيدين التابعين لا تظهر إلا بفلتر المستفيد الصريح أو
+            // البحث الحرفي أو «كل المقاسات» (طلب المستخدم الحرفي).
+            // The default branch — the customer's own measurements only: models with
+            // no beneficiary. Dependent beneficiaries appear only via the explicit
+            // beneficiary filter, the free-text search or "all" (literal request).
             if ($scope !== 'all' && $beneficiary === '' && $search === '') {
-                $custFilter = 'WHERE b.CUST_NO = :cust AND b.CUTTING_OR_SLAES = :k';
+                $custFilter = 'WHERE b.CUTTING_OR_SLAES = :k'
+                    .' AND ((b.CUST_NO = :cust AND s.BENEFICIARYNAME IS NULL)'
+                    .' OR s.BENEFICIARYNAME = (SELECT c.CUST_NAME FROM ACCOUNTS.CUST c WHERE c.CUST_NO = :cust_ben))';
                 $bindings['cust'] = $custNo;
+                $bindings['cust_ben'] = $custNo;
             } else {
                 $custFilter = 'WHERE b.CUTTING_OR_SLAES = :k';
                 // البحث و«كل المقاسات» يمتدان لكل النظام — سقف أوسع
