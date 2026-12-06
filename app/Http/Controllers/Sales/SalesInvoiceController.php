@@ -108,19 +108,80 @@ class SalesInvoiceController extends SalesBaseController
                 ->where('CUTTING_OR_SLAES', self::CUTTING_OR_SALES);
 
             $years = array_values(array_filter(array_map(
-                static fn ($r): ?int => isset($r->YEAR) ? (int) $r->YEAR : null,
+                static function ($r): ?int {
+                    $a = array_change_key_case((array) $r);
+
+                    return isset($a['year']) ? (int) $a['year'] : null;
+                },
                 $base()->distinct()->select('YEAR')->orderByDesc('YEAR')->get()->all()
             )));
 
             $branches = array_values(array_filter(array_map(
-                static fn ($r): ?int => isset($r->BRANCH_NO) ? (int) $r->BRANCH_NO : null,
+                static function ($r): ?int {
+                    $a = array_change_key_case((array) $r);
+
+                    return isset($a['branch_no']) ? (int) $a['branch_no'] : null;
+                },
                 $base()->whereNotNull('BRANCH_NO')->distinct()->select('BRANCH_NO')->orderBy('BRANCH_NO')->get()->all()
             )));
 
             $billTypes = array_values(array_filter(array_map(
-                static fn ($r): ?int => isset($r->BILL_TYPE) ? (int) $r->BILL_TYPE : null,
+                static function ($r): ?int {
+                    $a = array_change_key_case((array) $r);
+
+                    return isset($a['bill_type']) ? (int) $a['bill_type'] : null;
+                },
                 $base()->whereNotNull('BILL_TYPE')->distinct()->select('BILL_TYPE')->orderBy('BILL_TYPE')->get()->all()
             )));
+
+            foreach (array_keys(SalesPolicy::BILL_TYPE_LABELS) as $knownType) {
+                if (! in_array($knownType, $billTypes, true)) {
+                    $billTypes[] = $knownType;
+                }
+            }
+            sort($billTypes);
+
+            $billTypeOptions = array_map(
+                static fn (int $bt): array => [
+                    'id' => $bt,
+                    'name' => SalesPolicy::BILL_TYPE_LABELS[$bt] ?? ('نوع '.$bt),
+                ],
+                $billTypes
+            );
+
+            $mainGroups = array_map(static function ($r): array {
+                $a = array_change_key_case((array) $r);
+
+                return [
+                    'id' => (int) ($a['id'] ?? 0),
+                    'name' => trim((string) ($a['name'] ?? '')),
+                ];
+            }, DB::connection('oracle')->select(
+                'SELECT GROUP_NO AS ID, GROUP_NAME AS NAME FROM ACCOUNTS.GROUP1 WHERE GROUP_NO IS NOT NULL ORDER BY GROUP_NO'
+            ));
+
+            $subGroups = array_map(static function ($r): array {
+                $a = array_change_key_case((array) $r);
+
+                return [
+                    'id' => (int) ($a['id'] ?? 0),
+                    'name' => trim((string) ($a['name'] ?? '')),
+                    'group_no' => isset($a['group_no']) ? (int) $a['group_no'] : null,
+                ];
+            }, DB::connection('oracle')->select(
+                'SELECT TYPE_NO AS ID, TYPE_NAME AS NAME, GROUP_NO FROM ACCOUNTS.TYPES WHERE TYPE_NO IS NOT NULL ORDER BY GROUP_NO, TYPE_NO'
+            ));
+
+            $categories = array_map(static function ($r): array {
+                $a = array_change_key_case((array) $r);
+
+                return [
+                    'id' => (int) ($a['id'] ?? 0),
+                    'name' => trim((string) ($a['name'] ?? '')),
+                ];
+            }, DB::connection('oracle')->select(
+                'SELECT CAT_NO AS ID, NVL(CATEGORY, CAT_NAME) AS NAME FROM ACCOUNTS.CATEGORY WHERE CAT_NO IS NOT NULL ORDER BY CAT_NO'
+            ));
 
             $methods = array_values(array_filter(array_map(
                 static fn ($r): ?string => ($v = $r->PAYMENT_METHOD ?? null) ? trim((string) $v) : null,
@@ -134,6 +195,10 @@ class SalesInvoiceController extends SalesBaseController
                     'years' => $years,
                     'branches' => $branches,
                     'bill_types' => $billTypes,
+                    'bill_type_options' => $billTypeOptions,
+                    'main_groups' => $mainGroups,
+                    'sub_groups' => $subGroups,
+                    'categories' => $categories,
                     'payment_methods' => $methods,
                 ]),
             ], 200);
