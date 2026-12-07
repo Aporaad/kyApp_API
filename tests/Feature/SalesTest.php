@@ -126,11 +126,24 @@ test('the invoice detail returns a header with its item lines', function () {
 test('the sales report aggregates over the sales rows', function () {
     Sanctum::actingAs(salesAdminUser(), ['*']);
 
-    $this->getJson('/api/sales/reports')
+    $this->getJson('/api/sales/reports?period_type=weekly&bill_types[]=1&bill_types[]=2')
         ->assertOk()
         ->assertJsonPath('success', true)
+        ->assertJsonPath('data.period_type', 'weekly')
         ->assertJsonStructure([
-            'data' => ['summary' => ['bills_count', 'returns_count', 'total', 'net', 'paid', 'remaining', 'net_after_returns'], 'by_status', 'by_month', 'top_items', 'top_customers', 'rows'],
+            'data' => [
+                'summary' => ['bills_count', 'returns_count', 'total', 'net', 'paid', 'remaining', 'returns_total', 'net_after_returns'],
+                'by_status',
+                'by_category',
+                'by_period',
+                'by_month',
+                'main_groups_stats',
+                'sub_groups_stats',
+                'top_items',
+                'top_customers',
+                'rows',
+                'return_rows',
+            ],
         ]);
 });
 

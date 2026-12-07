@@ -796,17 +796,17 @@ class SalesReportController extends SalesBaseController
         $sql = '';
         if ($mainGroups !== []) {
             $ph = implode(',', array_fill(0, count($mainGroups), '?'));
-            $sql .= " AND {$sanfAlias}.GROUPNO IN ({$ph})";
+            $sql .= " AND NVL({$sanfAlias}.GROUPNO, 0) IN ({$ph})";
             array_push($bindings, ...$mainGroups);
         }
         if ($subGroups !== []) {
             $ph = implode(',', array_fill(0, count($subGroups), '?'));
-            $sql .= " AND {$sanfAlias}.TYPE_NO IN ({$ph})";
+            $sql .= " AND NVL({$sanfAlias}.TYPE_NO, 0) IN ({$ph})";
             array_push($bindings, ...$subGroups);
         }
         if ($categories !== []) {
             $ph = implode(',', array_fill(0, count($categories), '?'));
-            $sql .= " AND {$sanfAlias}.CAT_NO IN ({$ph})";
+            $sql .= " AND NVL({$sanfAlias}.CAT_NO, 0) IN ({$ph})";
             array_push($bindings, ...$categories);
         }
 
