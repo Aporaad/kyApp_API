@@ -287,7 +287,16 @@ class TailoringLookupController extends Controller
     {
         $scope = (string) $request->query('scope', '');
         $beneficiary = trim((string) $request->query('beneficiary', ''));
-        $search = trim((string) $request->query('search', ''));
+        // الأرقام العربية المشرقية تُطبَّع إلى لاتينية أولاً — الهاتف ورقم الفاتورة
+        // يُخزَّنان لاتينياً والكيبورد العربي يكتبهما مشرقية.
+        // Arabic-Indic digits normalize to Latin first — phones and bill numbers are
+        // stored Latin while an Arabic keyboard types Eastern ones.
+        $search = strtr(trim((string) $request->query('search', '')), [
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',
+            '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4',
+            '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+        ]);
 
         if ($custNo <= 0 && $scope !== 'all' && $beneficiary === '' && $search === '') {
             return response()->json([
@@ -302,7 +311,11 @@ class TailoringLookupController extends Controller
                 'cap' => self::MAX_PREVIOUS_MODELS,
             ];
 
-            // فلتر العميل يسقط عند scope=all أو فلتر المستفيد الصريح أو البحث الحرفي
+            // «كل المقاسات» والبحث يعرضان كل النظام بلا سقف — بلا استثناء
+            // (طلب المستخدم الحرفي). السقف يبقى للقائمة الافتراضية للعميل حصراً.
+            // "All measurements" and search show the whole system uncapped — no
+            // exceptions (literal request). The cap stays for the customer's own list only.
+            $capped = $scope !== 'all' && $search === '';            // فلتر العميل يسقط عند scope=all أو فلتر المستفيد الصريح أو البحث الحرفي
             // The customer filter drops for scope=all, an explicit beneficiary filter
             // or a free-text search.
             $custFilter = '';
@@ -321,9 +334,9 @@ class TailoringLookupController extends Controller
                 $bindings['cust_ben'] = $custNo;
             } else {
                 $custFilter = 'WHERE b.CUTTING_OR_SLAES = :k';
-                // البحث و«كل المقاسات» يمتدان لكل النظام — سقف أوسع
-                // Search and "all measurements" span the whole system — wider cap.
-                $bindings['cap'] = self::MAX_ALL_PREVIOUS_MODELS;
+                // البحث و«كل المقاسات» يمتدان لكل النظام — بلا سقف
+                // Search and "all measurements" span the whole system — uncapped.
+                unset($bindings['cap']);
             }
 
             if ($beneficiary !== '') {
@@ -341,13 +354,32 @@ class TailoringLookupController extends Controller
                 // in both byte forms — so any name in the system is found regardless of
                 // the bill's own customer (literal request).
                 $oracleSearch = ArabicEncoding::toOracleSearchChars($search);
+                // البحث الحرفي يمرّ على المستفيد واسم العميل ونوع الموديل بالصيغتين،
+                // وعلى الهاتف، وعلى رقمي الفاتورة (الداخلي واليدوي) للأرقام —
+                // بلا استثناء (طلب المستخدم الحرفي).
+                // The free-text search sweeps beneficiary, customer name and model type
+                // in both byte forms, the phone, and — for numbers — both bill numbers
+                // (internal and manual), no exceptions (literal request).
                 $custFilter .= ' AND (s.BENEFICIARYNAME LIKE :search_oracle
                                 OR b.CUST_NAME LIKE :search_plain
-                                OR s.STYLE_NAME LIKE :search_style)';
+                                OR s.STYLE_NAME LIKE :search_style
+                                OR b.TEL_NO1 LIKE :search_tel'
+                    .(is_numeric($search)
+                        ? ' OR b.BILL_NO = :search_bill_no OR b.MANUAL_BILL_NO = :search_manual_no'
+                        : '').')';
                 $bindings['search_oracle'] = '%'.($oracleSearch ?? $search).'%';
                 $bindings['search_plain'] = '%'.$search.'%';
                 $bindings['search_style'] = '%'.$search.'%';
+                $bindings['search_tel'] = '%'.$search.'%';
+                if (is_numeric($search)) {
+                    $bindings['search_bill_no'] = (int) $search;
+                    $bindings['search_manual_no'] = (int) $search;
+                }
             }
+
+            // السقف يُحقن فقط للقائمة الافتراضية للعميل — «كل المقاسات» والبحث بلا سقف.
+            // The cap is injected only for the customer's own list — "all" and search are uncapped.
+            $cappedSql = $capped ? 'WHERE ROWNUM <= :cap' : '';
 
             $rows = DB::connection('oracle')->select(
                 "SELECT * FROM (
@@ -371,7 +403,8 @@ class TailoringLookupController extends Controller
                       {$custFilter}
                      GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO
                      ORDER BY MAX(b.DAT) DESC, s.SEQ_NO DESC
-                 ) WHERE ROWNUM <= :cap",
+                 ) {$cappedSql}
+                ",
                 $bindings
             );
 
