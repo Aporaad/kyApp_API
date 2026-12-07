@@ -165,6 +165,49 @@ class SalesReportController extends SalesBaseController
                 ];
             }, $statusRows);
 
+            // 4b) التوزيع حسب نوع الفاتورة (1 نقدي، 2 آجل، 3 متعدد)
+            if ($hasItemFilters) {
+                $billTypeRows = DB::connection('oracle')->select(
+                    'SELECT NVL(b.BILL_TYPE, 0) AS BT,
+                            COUNT(DISTINCT b.BILL_NO || \'-\' || b.YEAR) AS C,
+                            NVL(SUM(CASE WHEN NVL(b.TOTAL, 0) > 0 THEN NVL(d.TOTAL, 0) * (NVL(b.NET, 0) / b.TOTAL) ELSE NVL(d.TOTAL, 0) END), 0) AS AMT
+                       FROM '.self::TABLE_DETAILS.' d
+                       JOIN '.self::TABLE.' b ON b.BILL_NO = d.BILL_NO AND b.YEAR = d.YEAR
+                       LEFT JOIN '.self::TABLE_SANFS.' s ON s.SANF_NO = d.SANF_NO
+                      WHERE b.CUTTING_OR_SLAES = ?'.$lineWhere.'
+                      GROUP BY NVL(b.BILL_TYPE, 0)
+                      ORDER BY AMT DESC',
+                    array_merge([self::CUTTING_OR_SALES], $lineBindings)
+                );
+            } else {
+                $billTypeRows = DB::connection('oracle')->select(
+                    'SELECT NVL(b.BILL_TYPE, 0) AS BT, COUNT(*) AS C, NVL(SUM(b.NET),0) AS AMT
+                       FROM '.self::TABLE.' b
+                      WHERE b.CUTTING_OR_SLAES = ?'.$billWhere.'
+                      GROUP BY NVL(b.BILL_TYPE, 0)
+                      ORDER BY AMT DESC',
+                    array_merge([self::CUTTING_OR_SALES], $billBindings)
+                );
+            }
+            $byBillType = array_map(static function ($r): array {
+                $a = array_change_key_case((array) $r);
+                $bt = (int) ($a['bt'] ?? 0);
+                $label = match ($bt) {
+                    1 => 'نقدي',
+                    2 => 'آجل',
+                    3 => 'متعدد',
+                    0 => 'غير محدد',
+                    default => 'نوع '.$bt,
+                };
+
+                return [
+                    'bill_type' => $bt,
+                    'label' => $label,
+                    'count' => (int) ($a['c'] ?? 0),
+                    'amount' => (float) ($a['amt'] ?? 0),
+                ];
+            }, $billTypeRows);
+
             // 5) التوزيع حسب الفئة (ضمن نطاق المعطيات)
             $catRows = DB::connection('oracle')->select(
                 'SELECT NVL(s.CAT_NO, 0) AS CAT_NO,
@@ -387,6 +430,7 @@ class SalesReportController extends SalesBaseController
                 'data' => ArabicEncoding::cleanData([
                     'summary' => $summary,
                     'by_status' => $byStatus,
+                    'by_bill_type' => $byBillType,
                     'by_category' => $byCategory,
                     'by_period' => $byPeriod,
                     'by_periods' => $byPeriods,

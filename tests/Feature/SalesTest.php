@@ -134,6 +134,7 @@ test('the sales report aggregates over the sales rows', function () {
             'data' => [
                 'summary' => ['bills_count', 'returns_count', 'total', 'net', 'paid', 'remaining', 'returns_total', 'net_after_returns'],
                 'by_status',
+                'by_bill_type',
                 'by_category',
                 'by_period',
                 'by_month',

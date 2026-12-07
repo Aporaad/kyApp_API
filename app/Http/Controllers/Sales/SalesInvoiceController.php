@@ -134,7 +134,7 @@ class SalesInvoiceController extends SalesBaseController
                 $base()->whereNotNull('BILL_TYPE')->distinct()->select('BILL_TYPE')->orderBy('BILL_TYPE')->get()->all()
             )));
 
-            foreach (array_keys(SalesPolicy::BILL_TYPE_LABELS) as $knownType) {
+            foreach (array_merge(array_keys(SalesPolicy::BILL_TYPE_LABELS), [3]) as $knownType) {
                 if (! in_array($knownType, $billTypes, true)) {
                     $billTypes[] = $knownType;
                 }
@@ -144,7 +144,7 @@ class SalesInvoiceController extends SalesBaseController
             $billTypeOptions = array_map(
                 static fn (int $bt): array => [
                     'id' => $bt,
-                    'name' => SalesPolicy::BILL_TYPE_LABELS[$bt] ?? ('نوع '.$bt),
+                    'name' => SalesPolicy::BILL_TYPE_LABELS[$bt] ?? ($bt === 3 ? 'متعدد' : 'نوع '.$bt),
                 ],
                 $billTypes
             );
