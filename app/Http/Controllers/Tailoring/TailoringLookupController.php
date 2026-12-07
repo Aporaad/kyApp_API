@@ -311,11 +311,16 @@ class TailoringLookupController extends Controller
                 'cap' => self::MAX_PREVIOUS_MODELS,
             ];
 
-            // «كل المقاسات» والبحث يعرضان كل النظام بلا سقف — بلا استثناء
-            // (طلب المستخدم الحرفي). السقف يبقى للقائمة الافتراضية للعميل حصراً.
-            // "All measurements" and search show the whole system uncapped — no
-            // exceptions (literal request). The cap stays for the customer's own list only.
-            $capped = $scope !== 'all' && $search === '';            // فلتر العميل يسقط عند scope=all أو فلتر المستفيد الصريح أو البحث الحرفي
+            // السقف يبقى للفرع الافتراضي (قائمة العميل) حصراً — يجب أن يطابق شرط الفرع
+            // بالحرف: أي طلب آخر (مستفيد بالاسم أو «كل المقاسات» أو بحث) يُشغّل الفرع
+            // الآخر الذي يُسقط ربط :cap، فلو بقيت :cap في SQL لفشل كل شيء بـ ORA-01008
+            // (الخطأ المقيس: طلب ?beneficiary=... كان يُبقي :cap بلا ربط).
+            // The cap stays for the default branch (the customer's own list) only — the
+            // condition must mirror the branch exactly: any other request (beneficiary by
+            // name, "all", search) takes the other branch that drops the :cap binding,
+            // so a lingering :cap would fail everything with ORA-01008 (measured: a
+            // ?beneficiary=... request kept :cap unbound).
+            $capped = $scope !== 'all' && $beneficiary === '' && $search === '';            // فلتر العميل يسقط عند scope=all أو فلتر المستفيد الصريح أو البحث الحرفي
             // The customer filter drops for scope=all, an explicit beneficiary filter
             // or a free-text search.
             $custFilter = '';
@@ -340,10 +345,26 @@ class TailoringLookupController extends Controller
             }
 
             if ($beneficiary !== '') {
-                // البحث بالصيغة المحوّلة كما يفرض عقد الترميز C1
-                // Searching the converted form — the C1 encoding contract.
-                $custFilter .= ' AND s.BENEFICIARYNAME = :ben';
-                $bindings['ben'] = ArabicEncoding::toOracleSearchChars($beneficiary);
+                // البحث بالاسم الجزئي وليس المطابقة التامة — «حربي» يجب أن يجد
+                // «ايمن عبدالخالق الحربي» والصيغتان كما يفرض عقد الترميز C1
+                // (الخطأ المقيس: المطابقة التامة كانت تُعيد قائمة فارغة لأي اسم جزئي).
+                // Partial-name search, not exact equality — "حربي" must find
+                // "ايمن عبدالخالق الحربي"; both byte forms per the C1 encoding contract
+                // (measured: exact equality returned an empty list for any partial name).
+                $benOracle = ArabicEncoding::toOracleSearchChars($beneficiary);
+                // الاسم المكتوب يطابق المستفيد واسم العميل معاً — سوا كان مستفيد أو عميل
+                // (طلب المستخدم الحرفي)، والصيغتان لكل منهما كما يفرض عقد الترميز C1.
+                // The typed name matches the beneficiary and the customer name alike —
+                // beneficiary or customer (literal request); both byte forms for each per
+                // the C1 encoding contract.
+                $custFilter .= ' AND (s.BENEFICIARYNAME LIKE :ben_oracle'
+                    .' OR s.BENEFICIARYNAME LIKE :ben_plain'
+                    .' OR b.CUST_NAME LIKE :ben_cust_oracle'
+                    .' OR b.CUST_NAME LIKE :ben_cust_plain)';
+                $bindings['ben_oracle'] = '%'.($benOracle ?? $beneficiary).'%';
+                $bindings['ben_plain'] = '%'.$beneficiary.'%';
+                $bindings['ben_cust_oracle'] = '%'.($benOracle ?? $beneficiary).'%';
+                $bindings['ben_cust_plain'] = '%'.$beneficiary.'%';
             }
 
             if ($search !== '') {
@@ -354,13 +375,17 @@ class TailoringLookupController extends Controller
                 // in both byte forms — so any name in the system is found regardless of
                 // the bill's own customer (literal request).
                 $oracleSearch = ArabicEncoding::toOracleSearchChars($search);
-                // البحث الحرفي يمرّ على المستفيد واسم العميل ونوع الموديل بالصيغتين،
-                // وعلى الهاتف، وعلى رقمي الفاتورة (الداخلي واليدوي) للأرقام —
-                // بلا استثناء (طلب المستخدم الحرفي).
-                // The free-text search sweeps beneficiary, customer name and model type
-                // in both byte forms, the phone, and — for numbers — both bill numbers
-                // (internal and manual), no exceptions (literal request).
+                // البحث الحرفي يمرّ على المستفيد واسم العميل ونوع الموديل والهاتف بالصيغتين
+                // — اسم العميل بالصيغة المحوّلة إلزامي: بيانات أوراكل مخزّنة بايتات CP1256
+                // والصيغة العارية لا تطابقها أبداً (الخطأ المقيس: «حربي الحربي» كانت
+                // تُجدى بالهاتف ولا تُجدى بالاسم).
+                // The free-text search sweeps beneficiary, customer name, model type and
+                // phone in BOTH byte forms — the customer name's converted form is mandatory:
+                // Oracle stores CP1256 bytes the raw UTF-8 form never matches (measured:
+                // "حربي الحربي" was found by phone but never by name).
                 $custFilter .= ' AND (s.BENEFICIARYNAME LIKE :search_oracle
+                                OR s.BENEFICIARYNAME LIKE :search_plain
+                                OR b.CUST_NAME LIKE :search_cust_oracle
                                 OR b.CUST_NAME LIKE :search_plain
                                 OR s.STYLE_NAME LIKE :search_style
                                 OR b.TEL_NO1 LIKE :search_tel'
@@ -369,6 +394,7 @@ class TailoringLookupController extends Controller
                         : '').')';
                 $bindings['search_oracle'] = '%'.($oracleSearch ?? $search).'%';
                 $bindings['search_plain'] = '%'.$search.'%';
+                $bindings['search_cust_oracle'] = '%'.($oracleSearch ?? $search).'%';
                 $bindings['search_style'] = '%'.$search.'%';
                 $bindings['search_tel'] = '%'.$search.'%';
                 if (is_numeric($search)) {
@@ -394,14 +420,16 @@ class TailoringLookupController extends Controller
                            MAX(b.CUST_NAME) AS CUST_NAME,
                            MAX(b.TEL_NO1) AS BILL_TEL,
                            TO_CHAR(MAX(b.DAT), 'YYYY-MM-DD') AS DAT_ISO,
-                           COUNT(m.SEQ_NO1) AS PIECES
+                           NVL(MAX(m.PC), 0) AS PIECES
                       FROM ACCOUNTS.SALES_DETAILES_SHAPES s
                       JOIN ACCOUNTS.SALES_BILL b
                         ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
-                      LEFT JOIN ACCOUNTS.MULTI_CLOTHS m
+                      LEFT JOIN (SELECT BILL_NO, YEAR, SEQ_NO, COUNT(*) AS PC
+                                   FROM ACCOUNTS.MULTI_CLOTHS
+                                  GROUP BY BILL_NO, YEAR, SEQ_NO) m
                         ON m.BILL_NO = s.BILL_NO AND m.YEAR = s.YEAR AND m.SEQ_NO = s.SEQ_NO
                       {$custFilter}
-                     GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO
+                     GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO, m.PC
                      ORDER BY MAX(b.DAT) DESC, s.SEQ_NO DESC
                  ) {$cappedSql}
                 ",
