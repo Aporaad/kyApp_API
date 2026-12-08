@@ -42,6 +42,11 @@ class TailoringLookupController extends Controller
     // cap than the per-customer list.
     private const MAX_ALL_PREVIOUS_MODELS = 300;
 
+    /** حجم الصفحة الآمن لقائمة المقاسات السابقة / safe page size for previous models */
+    private const DEFAULT_PREVIOUS_MODELS_LIMIT = 30;
+
+    private const MAX_PREVIOUS_MODELS_LIMIT = 50;
+
     /** سقف قائمة المستفيدين / the beneficiaries ceiling */
     private const MAX_BENEFICIARIES = 100;
 
@@ -278,15 +283,20 @@ class TailoringLookupController extends Controller
 
     /**
      * مقاسات العميل السابقة — أحدث الموديلات من الجداول الأساسية (قرار D2)،
-     * و`scope=all` يجلب كل مقاسات النظام لكل العملاء، و`beneficiary` يفلتر باسم المستفيد.
+     * و`scope=all` يجلب صفحات محدودة من مقاسات النظام لكل العملاء، و`beneficiary` يفلتر باسم المستفيد.
      * The customer's previous models — newest first, from the base tables (decision D2);
-     * `scope=all` loads every model in the system for all customers, and `beneficiary`
-     * filters by the beneficiary's name.
+     * `scope=all` loads bounded pages from every customer's models, and `beneficiary`
+     * filters by the beneficiary's name without removing pagination.
      */
     public function previousModels(int $custNo, Request $request): JsonResponse
     {
         $scope = (string) $request->query('scope', '');
         $beneficiary = trim((string) $request->query('beneficiary', ''));
+        $page = max(1, (int) $request->query('page', 1));
+        $limit = min(
+            self::MAX_PREVIOUS_MODELS_LIMIT,
+            max(1, (int) $request->query('limit', self::DEFAULT_PREVIOUS_MODELS_LIMIT))
+        );
         // الأرقام العربية المشرقية تُطبَّع إلى لاتينية أولاً — الهاتف ورقم الفاتورة
         // يُخزَّنان لاتينياً والكيبورد العربي يكتبهما مشرقية.
         // Arabic-Indic digits normalize to Latin first — phones and bill numbers are
@@ -306,23 +316,43 @@ class TailoringLookupController extends Controller
         }
 
         try {
+            $hasSearch = $search !== '';
+            $isAllScope = $scope === 'all' && ! $hasSearch;
+            $scopeCap = $hasSearch
+                ? null
+                : ($isAllScope ? self::MAX_ALL_PREVIOUS_MODELS : self::MAX_PREVIOUS_MODELS);
+            $offset = ($page - 1) * $limit;
+            $fetchLimit = $limit + 1;
+
+            if ($scopeCap !== null && $offset >= $scopeCap) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'تم جلب المقاسات السابقة / Previous models retrieved',
+                    'data' => [],
+                    'meta' => [
+                        'cust_no' => $custNo,
+                        'scope' => $scope,
+                        'page' => $page,
+                        'limit' => $limit,
+                        'has_more' => false,
+                    ],
+                ], 200);
+            }
+
+            if ($scopeCap !== null) {
+                $fetchLimit = min($fetchLimit, $scopeCap - $offset);
+            }
+
             $bindings = [
                 'k' => TailoringPolicy::CUTTING_OR_SLAES,
-                'cap' => self::MAX_PREVIOUS_MODELS,
+                'row_start' => $offset,
+                'row_end' => $offset + $fetchLimit,
             ];
 
-            // السقف يبقى للفرع الافتراضي (قائمة العميل) حصراً — يجب أن يطابق شرط الفرع
-            // بالحرف: أي طلب آخر (مستفيد بالاسم أو «كل المقاسات» أو بحث) يُشغّل الفرع
-            // الآخر الذي يُسقط ربط :cap، فلو بقيت :cap في SQL لفشل كل شيء بـ ORA-01008
-            // (الخطأ المقيس: طلب ?beneficiary=... كان يُبقي :cap بلا ربط).
-            // The cap stays for the default branch (the customer's own list) only — the
-            // condition must mirror the branch exactly: any other request (beneficiary by
-            // name, "all", search) takes the other branch that drops the :cap binding,
-            // so a lingering :cap would fail everything with ORA-01008 (measured: a
-            // ?beneficiary=... request kept :cap unbound).
-            $capped = $scope !== 'all' && $beneficiary === '' && $search === '';            // فلتر العميل يسقط عند scope=all أو فلتر المستفيد الصريح أو البحث الحرفي
-            // The customer filter drops for scope=all, an explicit beneficiary filter
-            // or a free-text search.
+            // البحث يبقى شاملاً لكل النظام، لكن الصفحة وحدها محدودة. أما القائمتان
+            // الافتراضية و«كل المقاسات» فلهما سقف إجمالي ثابت على الخادم.
+            // Search still spans the whole system, but only one page is returned. The
+            // default and "all" lists also have a fixed server-side total ceiling.
             $custFilter = '';
 
             // الفرع الافتراضي — مقاسات العميل نفسه حصراً: الموديلات بلا مستفيد.
@@ -339,9 +369,6 @@ class TailoringLookupController extends Controller
                 $bindings['cust_ben'] = $custNo;
             } else {
                 $custFilter = 'WHERE b.CUTTING_OR_SLAES = :k';
-                // البحث و«كل المقاسات» يمتدان لكل النظام — بلا سقف
-                // Search and "all measurements" span the whole system — uncapped.
-                unset($bindings['cap']);
             }
 
             if ($beneficiary !== '') {
@@ -403,36 +430,40 @@ class TailoringLookupController extends Controller
                 }
             }
 
-            // السقف يُحقن فقط للقائمة الافتراضية للعميل — «كل المقاسات» والبحث بلا سقف.
-            // The cap is injected only for the customer's own list — "all" and search are uncapped.
-            $cappedSql = $capped ? 'WHERE ROWNUM <= :cap' : '';
-
             $rows = DB::connection('oracle')->select(
-                "SELECT * FROM (
-                    SELECT s.BILL_NO,
-                           s.YEAR,
-                           s.SEQ_NO,
-                           MAX(s.SHAPE_STYLE_NO) AS SHAPE_STYLE_NO,
-                           MAX(s.STYLE_NAME) AS STYLE_NAME,
-                           MAX(s.BENEFICIARYNAME) AS BENEFICIARYNAME,
-                           MAX(b.MANUAL_BILL_NO) AS MANUAL_BILL_NO,
-                           MAX(b.CUST_NO) AS CUST_NO,
-                           MAX(b.CUST_NAME) AS CUST_NAME,
-                           MAX(b.TEL_NO1) AS BILL_TEL,
-                           TO_CHAR(MAX(b.DAT), 'YYYY-MM-DD') AS DAT_ISO,
-                           NVL(MAX(m.PC), 0) AS PIECES
-                      FROM ACCOUNTS.SALES_DETAILES_SHAPES s
-                      JOIN ACCOUNTS.SALES_BILL b
-                        ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
-                      LEFT JOIN (SELECT BILL_NO, YEAR, SEQ_NO, COUNT(*) AS PC
-                                   FROM ACCOUNTS.MULTI_CLOTHS
-                                  GROUP BY BILL_NO, YEAR, SEQ_NO) m
-                        ON m.BILL_NO = s.BILL_NO AND m.YEAR = s.YEAR AND m.SEQ_NO = s.SEQ_NO
-                      {$custFilter}
-                     GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO, m.PC
-                     ORDER BY MAX(b.DAT) DESC, s.SEQ_NO DESC
-                 ) {$cappedSql}
-                ",
+                "SELECT BILL_NO, YEAR, SEQ_NO, SHAPE_STYLE_NO, STYLE_NAME,
+                        BENEFICIARYNAME, MANUAL_BILL_NO, CUST_NO, CUST_NAME,
+                        BILL_TEL, DAT_ISO, PIECES
+                   FROM (
+                       SELECT ranked_rows.*, ROW_NUMBER() OVER (
+                                  ORDER BY DAT_SORT DESC, SEQ_NO DESC
+                              ) AS RN
+                         FROM (
+                             SELECT s.BILL_NO,
+                                    s.YEAR,
+                                    s.SEQ_NO,
+                                    MAX(s.SHAPE_STYLE_NO) AS SHAPE_STYLE_NO,
+                                    MAX(s.STYLE_NAME) AS STYLE_NAME,
+                                    MAX(s.BENEFICIARYNAME) AS BENEFICIARYNAME,
+                                    MAX(b.MANUAL_BILL_NO) AS MANUAL_BILL_NO,
+                                    MAX(b.CUST_NO) AS CUST_NO,
+                                    MAX(b.CUST_NAME) AS CUST_NAME,
+                                    MAX(b.TEL_NO1) AS BILL_TEL,
+                                    TO_CHAR(MAX(b.DAT), 'YYYY-MM-DD') AS DAT_ISO,
+                                    MAX(b.DAT) AS DAT_SORT,
+                                    NVL((SELECT COUNT(*)
+                                           FROM ACCOUNTS.MULTI_CLOTHS m
+                                          WHERE m.BILL_NO = s.BILL_NO
+                                            AND m.YEAR = s.YEAR
+                                            AND m.SEQ_NO = s.SEQ_NO), 0) AS PIECES
+                               FROM ACCOUNTS.SALES_DETAILES_SHAPES s
+                               JOIN ACCOUNTS.SALES_BILL b
+                                 ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
+                               {$custFilter}
+                              GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO
+                         ) ranked_rows
+                   )
+                  WHERE RN > :row_start AND RN <= :row_end",
                 $bindings
             );
 
@@ -460,11 +491,22 @@ class TailoringLookupController extends Controller
                 ];
             }
 
+            $hasMore = count($items) > $limit;
+            if ($hasMore) {
+                array_pop($items);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'تم جلب المقاسات السابقة / Previous models retrieved',
                 'data' => $items,
-                'meta' => ['cust_no' => $custNo, 'scope' => $scope],
+                'meta' => [
+                    'cust_no' => $custNo,
+                    'scope' => $scope,
+                    'page' => $page,
+                    'limit' => $limit,
+                    'has_more' => $hasMore,
+                ],
             ], 200);
         } catch (\Throwable $e) {
             return $this->errorResponse('خطأ في جلب المقاسات السابقة / Failed to retrieve previous models', $e);
