@@ -22,6 +22,8 @@ use Illuminate\Validation\ValidationException;
  */
 class AccountController extends Controller
 {
+    private const LOCAL_CURRENCY_NO = 1;
+
     /**
      * معرّف الحساب الجزئي للعملاء في القاعدة التراثية: كل حسابات العملاء تبدأ بـ 123
      * (أكثر من 10 آلاف حساب). تُستثنى من عرض الشجرة حصراً، وتبقى داخل التجميع.
@@ -246,8 +248,15 @@ class AccountController extends Controller
             // column is a stale snapshot (verified: 19,126 of 20,954 accounts disagree
             // with their movements) and is never displayed.
             $balances = $this->movementBalancesFor(array_column($data, 'acc_no'), null, null);
+            $chartCurrencyInfo = $this->currencyDetailsFor(array_map(
+                fn ($accNo) => $this->currencyOfChartNumber((int) $accNo),
+                array_column($data, 'acc_no')
+            ));
             foreach ($data as $i => $row) {
                 $data[$i]['balance'] = $balances[$row['acc_no']]['net'] ?? 0.0;
+                $curNo = $this->currencyOfChartNumber((int) $row['acc_no']);
+                $data[$i]['cur_no'] = $curNo;
+                $data[$i]['currency'] = $chartCurrencyInfo[$curNo] ?? null;
             }
 
             return response()->json([
@@ -1407,6 +1416,7 @@ class AccountController extends Controller
         try {
             $fromIso = $this->normaliseOptionalDate($request->query('from_date'));
             $toIso = $this->normaliseOptionalDate($request->query('to_date'));
+            $localCurrency = $this->currencyDetailsFor([self::LOCAL_CURRENCY_NO])[self::LOCAL_CURRENCY_NO] ?? null;
 
             // ── 1) الصفوف الهيكلية: استعلام واحد لكل مستوى، بترتيب حتمي بالرقم ──
             $accounts = $this->structureRows('ACCOUNT', 'ACC_NO, ACC_NAME, BALANCE, CUR_NO', 'ACC_NO');
@@ -1484,11 +1494,13 @@ class AccountController extends Controller
                                     'parent_path' => $this->pathName([$a['acc_name'], $m['sub_name'], $s['part_name']]),
                                     'code_path' => $partPathCode.' / G'.$gid,
                                     'stored_balance' => null,
-                                    'cur_no' => null,
+                                    'cur_no' => self::LOCAL_CURRENCY_NO,
+                                    'currency' => $localCurrency,
                                     'debit' => $gb['debit'],
                                     'credit' => $gb['credit'],
                                     'balance' => $gb['net'],
                                     'movements' => $gb['movements'],
+                                    'currencies' => array_values($gb['currencies']),
                                     'account_count' => $gCount,
                                     'direct_count' => $gCount,
                                     'children_count' => 0,
@@ -1510,11 +1522,13 @@ class AccountController extends Controller
                             'parent_path' => $this->pathName([$a['acc_name'], $m['sub_name']]),
                             'code_path' => $partPathCode,
                             'stored_balance' => $s['balance'],
-                            'cur_no' => $s['cur_no'],
+                            'cur_no' => self::LOCAL_CURRENCY_NO,
+                            'currency' => $localCurrency,
                             'debit' => $pb['debit'],
                             'credit' => $pb['credit'],
                             'balance' => $pb['net'],
                             'movements' => $pb['movements'],
+                            'currencies' => array_values($pb['currencies']),
                             'account_count' => $partAccounts,
                             'direct_count' => $directCount,
                             'hidden_accounts' => max(0, $partAccounts - $this->visibleAccountCount($accPart, $visibleChildren, $directCount, $counts, $groups)),
@@ -1534,11 +1548,13 @@ class AccountController extends Controller
                         'parent_path' => $this->pathName([$a['acc_name']]),
                         'code_path' => $subPathCode,
                         'stored_balance' => $m['balance'],
-                        'cur_no' => $m['cur_no'],
+                        'cur_no' => self::LOCAL_CURRENCY_NO,
+                        'currency' => $localCurrency,
                         'debit' => $sb['debit'],
                         'credit' => $sb['credit'],
                         'balance' => $sb['net'],
                         'movements' => $sb['movements'],
+                        'currencies' => array_values($sb['currencies']),
                         'account_count' => $this->accountCountForSub($accSub, $subs, $counts['part']),
                         'children_count' => count($subNodes),
                         'has_children' => true,
@@ -1555,11 +1571,13 @@ class AccountController extends Controller
                     'parent_path' => '',
                     'code_path' => $accPathCode,
                     'stored_balance' => $a['balance'],
-                    'cur_no' => $a['cur_no'],
+                    'cur_no' => self::LOCAL_CURRENCY_NO,
+                    'currency' => $localCurrency,
                     'debit' => $ab['debit'],
                     'credit' => $ab['credit'],
                     'balance' => $ab['net'],
                     'movements' => $ab['movements'],
+                    'currencies' => array_values($ab['currencies']),
                     'account_count' => array_sum(array_map(
                         fn ($m) => $this->accountCountForSub((int) $m['acc_sub'], $subs, $counts['part']),
                         $mainNodes
@@ -1745,6 +1763,7 @@ class AccountController extends Controller
                         'name' => $a['name'], 'parent_path' => '', 'code_path' => (string) $accNo,
                         'debit' => $ab['debit'], 'credit' => $ab['credit'], 'balance' => $ab['net'],
                         'movements' => $ab['movements'], 'stored_balance' => (float) $a['balance'],
+                        'currencies' => array_values($ab['currencies']),
                         'cur_no' => $this->curNoOf($a['cur_no'] ?? null),
                         'children_count' => count($accMains), 'account_count' => $accAccounts,
                     ]);
@@ -1762,6 +1781,7 @@ class AccountController extends Controller
                             'parent_path' => $a['name'], 'code_path' => $mainPath,
                             'debit' => $sb['debit'], 'credit' => $sb['credit'], 'balance' => $sb['net'],
                             'movements' => $sb['movements'], 'stored_balance' => (float) $m['balance'],
+                            'currencies' => array_values($sb['currencies']),
                             'cur_no' => $this->curNoOf($m['cur_no'] ?? null), 'children_count' => count($mainSubs),
                             'account_count' => $this->accountCountForSub($accSub, $subs, $counts['part']),
                         ]);
@@ -1784,6 +1804,7 @@ class AccountController extends Controller
                                 'parent_path' => $this->pathName($names), 'code_path' => $partPath,
                                 'debit' => $pb['debit'], 'credit' => $pb['credit'], 'balance' => $pb['net'],
                                 'movements' => $pb['movements'], 'stored_balance' => (float) $s['balance'],
+                                'currencies' => array_values($pb['currencies']),
                                 'cur_no' => $this->curNoOf($s['cur_no'] ?? null),
                                 'children_count' => count($partGroups),
                                 'account_count' => (int) ($counts['part'][$accPart] ?? 0),
@@ -1801,6 +1822,7 @@ class AccountController extends Controller
                                     'code_path' => $partPath.' / G'.$gid,
                                     'debit' => $gb['debit'], 'credit' => $gb['credit'], 'balance' => $gb['net'],
                                     'movements' => $gb['movements'], 'stored_balance' => null,
+                                    'currencies' => array_values($gb['currencies']),
                                     'cur_no' => $this->curNoOf($s['cur_no'] ?? null),
                                     'children_count' => (int) ($counts['group'][$gid] ?? 0),
                                     'account_count' => (int) ($counts['group'][$gid] ?? 0),
@@ -1986,6 +2008,25 @@ class AccountController extends Controller
             ", $fetchParams);
 
             $data = [];
+            // تفصيل العملات الأجنبية لأرقام هذه الصفحة فقط: عقدة ورقية بعملة أجنبية
+            // تحمل مدينها/دائنها بالعملة ومقابلها المحلي في سطر واحد
+            $pageCurrencies = $this->currencyBreakdownFor(
+                array_map(
+                    static function ($row): int {
+                        $values = (array) $row;
+
+                        return (int) ($values['ACC_NO'] ?? $values['acc_no'] ?? 0);
+                    },
+                    $rows
+                ),
+                $fromIso,
+                $toIso
+            );
+            $pageCurrencyNos = array_map(
+                fn ($row) => $this->currencyOfChartNumber((int) (((array) $row)['ACC_NO'] ?? ((array) $row)['acc_no'] ?? 0)),
+                $rows
+            );
+            $pageCurrencyInfo = $this->currencyDetailsFor($pageCurrencyNos);
             foreach ($rows as $row) {
                 $r = (array) $row;
                 $accNo = (int) ($r['ACC_NO'] ?? $r['acc_no'] ?? 0);
@@ -1995,6 +2036,7 @@ class AccountController extends Controller
                     'acc_no' => $accNo,
                     // العملة تُقرأ من الخانة الرابعة لرقم الحساب — لا عمود لها في CHART_ACC
                     'cur_no' => $this->currencyOfChartNumber($accNo),
+                    'currency' => $pageCurrencyInfo[$this->currencyOfChartNumber($accNo)] ?? null,
                     'name' => ArabicEncoding::fixMojibake($r['ACC_NAME'] ?? $r['acc_name'] ?? ''),
                     'group_id' => isset($r['GROUP_ID']) || isset($r['group_id']) ? (int) ($r['GROUP_ID'] ?? $r['group_id']) : null,
                     'stored_balance' => (float) ($r['BALANCE'] ?? $r['balance'] ?? 0),
@@ -2002,6 +2044,7 @@ class AccountController extends Controller
                     'credit' => (float) ($r['CR'] ?? $r['cr'] ?? 0),
                     'balance' => (float) ($r['NET'] ?? $r['net'] ?? 0),
                     'movements' => (int) ($r['MOV_COUNT'] ?? $r['mov_count'] ?? 0),
+                    'currencies' => array_values($pageCurrencies[$accNo] ?? []),
                     'seq' => isset($r['SEQ']) || isset($r['seq']) ? (int) ($r['SEQ'] ?? $r['seq']) : null,
                     'limited_balance' => isset($r['LIMITED_BALANCE']) || isset($r['limited_balance']) ? (float) ($r['LIMITED_BALANCE'] ?? $r['limited_balance']) : null,
                     'stopping_acc' => isset($r['STOPPING_ACC']) || isset($r['stopping_acc']) ? (int) ($r['STOPPING_ACC'] ?? $r['stopping_acc']) : null,
@@ -2127,6 +2170,10 @@ class AccountController extends Controller
                 $chartAccNos[] = (int) ($r['ACC_NO'] ?? $r['acc_no'] ?? 0);
             }
             $balances = $this->movementBalancesFor($chartAccNos, $fromIso, $toIso);
+            $searchCurrencyInfo = $this->currencyDetailsFor(array_map(
+                fn ($accNo) => $this->currencyOfChartNumber((int) $accNo),
+                $chartAccNos
+            ));
 
             foreach ($chartRows as $row) {
                 $r = (array) $row;
@@ -2156,6 +2203,7 @@ class AccountController extends Controller
                     'level' => 'chart',
                     'acc_no' => $accNo,
                     'cur_no' => $this->currencyOfChartNumber($accNo),
+                    'currency' => $searchCurrencyInfo[$this->currencyOfChartNumber($accNo)] ?? null,
                     'group_id' => $gid,
                     'acc_part' => $part,
                     'name' => ArabicEncoding::fixMojibake($r['ACC_NAME'] ?? $r['acc_name'] ?? ''),
@@ -2170,6 +2218,7 @@ class AccountController extends Controller
                     'credit' => $b['credit'],
                     'balance' => $b['net'],
                     'movements' => $b['movements'],
+                    'currencies' => $b['currencies'],
                     'children_count' => 0,
                     'direct_count' => 0,
                     'has_children' => false,
@@ -2251,6 +2300,9 @@ class AccountController extends Controller
                     'acc_no' => $accNoInt,
                     // عملة الحساب المالي مشفَّرة في رقمه (الخانة الرابعة) — لا عمود CUR_NO هنا
                     'cur_no' => $this->currencyOfChartNumber((int) $accNoInt),
+                    'currency' => $this->currencyDetailsFor([
+                        $this->currencyOfChartNumber((int) $accNoInt),
+                    ])[$this->currencyOfChartNumber((int) $accNoInt)] ?? null,
                     'acc_name' => ArabicEncoding::fixMojibake($r['ACC_NAME'] ?? $r['acc_name'] ?? ''),
                     'balance' => (float) ($r['BALANCE'] ?? $r['balance'] ?? 0),
                     'group_id' => $groupId,
@@ -2263,6 +2315,7 @@ class AccountController extends Controller
                     'debit' => $b['debit'],
                     'credit' => $b['credit'],
                     'computed_balance' => $b['net'],
+                    'currencies' => $b['currencies'],
                     'movements' => $b['movements'],
                 ],
             ]);
@@ -2568,31 +2621,174 @@ class AccountController extends Controller
         $dateCond = '';
 
         if ($fromIso) {
-            $dateCond .= " AND em.ENTRY_DATE >= TO_DATE(:agg_from, 'YYYY-MM-DD')";
+            $dateCond .= " AND es.ENTRY_DATE >= TO_DATE(:agg_from, 'YYYY-MM-DD')";
             $params['agg_from'] = $fromIso;
         }
         if ($toIso) {
-            $dateCond .= " AND em.ENTRY_DATE <= TO_DATE(:agg_to, 'YYYY-MM-DD')";
+            $dateCond .= " AND es.ENTRY_DATE <= TO_DATE(:agg_to, 'YYYY-MM-DD')";
             $params['agg_to'] = $toIso;
         }
 
-        // بدون فترة: لا ربط بـ ENTRY_MAIN إطلاقاً / skip the header join when unfiltered
-        $from = 'ENTRY_SUB es';
-        if ($dateCond !== '') {
-            $from = 'ENTRY_SUB es INNER JOIN ENTRY_MAIN em ON em.ENTRY_NO = es.ENTRY_NO';
-        }
+        // مصدر الأرصدة ENTRY_SUB_VIEW_NEW: العمودان MNT_MADIN_CUR / MNT_DAEN_CUR
+        // هما المدين/الدائن المحوَّلان مسبقاً إلى العملة المحلية (المبلغ × C_PRICE)،
+        // فحساب بعملة أجنبية يَرِد مقابله المحلي مباشرة بدل جمع المبلغ الأجنبي
+        // كأنه محلي — وهو خلل ميزان الشجرة القديم. وENTRY_DATE داخل العرض نفسه:
+        // لا ربط بـ ENTRY_MAIN لتصفية الفترة.
+        // Balances come from ENTRY_SUB_VIEW_NEW: MNT_MADIN_CUR / MNT_DAEN_CUR are
+        // pre-converted local amounts (amount × C_PRICE), so a foreign-currency
+        // account reports its local counterpart instead of summing foreign units as
+        // if they were rials — the old tree-balance defect. ENTRY_DATE lives in the
+        // view, so no header join is needed for period filtering.
+        $from = 'ENTRY_SUB_VIEW_NEW es';
 
         $this->movementAggregateParams = $params;
 
         return "SELECT es.ACC_NO,
-                       NVL(SUM(CASE WHEN es.ENTRY_MNT > 0 THEN es.ENTRY_MNT ELSE 0 END), 0) AS DR,
-                       NVL(SUM(CASE WHEN es.ENTRY_MNT < 0 THEN ABS(es.ENTRY_MNT) ELSE 0 END), 0) AS CR,
-                       NVL(SUM(es.ENTRY_MNT), 0) AS NET,
+                       NVL(SUM(es.MNT_MADIN_CUR), 0) AS DR,
+                       NVL(SUM(es.MNT_DAEN_CUR), 0) AS CR,
+                       NVL(SUM(es.MNT_MADIN_CUR - es.MNT_DAEN_CUR), 0) AS NET,
                        COUNT(*) AS CNT
                 FROM {$from}"
             .($dateCond !== '' ? "
                 WHERE 1 = 1{$dateCond}" : '').'
                 GROUP BY es.ACC_NO';
+    }
+
+    /**
+     * تفصيل العملات الأجنبية لكل حساب: [acc_no => [cur_no => bucket]].
+     * Foreign-currency breakdown per account from ENTRY_SUB_VIEW_NEW: the amounts in
+     * their own currency (MNT_MADIN / MNT_DAEN) plus the representative C_PRICE.
+     * تُستخدم لعرض عملة الحساب ومقابله المحلي في سطر الشجرة. الحسابات بالعملة المحلية
+     * (CUR_NO = 1) مستثناة: مدينها ودائنها المحليان يكفيان.
+     *
+     * @param  array<int,int>|null  $accNos  null = كل الحسابات ذات عملة أجنبية (نتيجة صغيرة)
+     * @return array<int, array<int, array{cur_no:int, debit:float, credit:float, net:float, price:float, movements:int}>>
+     */
+    private function currencyBreakdownFor(?array $accNos, ?string $fromIso, ?string $toIso): array
+    {
+        $params = [];
+        $where = 'WHERE es.CUR_NO <> 1';
+
+        if ($fromIso) {
+            $where .= " AND es.ENTRY_DATE >= TO_DATE(:cur_from, 'YYYY-MM-DD')";
+            $params['cur_from'] = $fromIso;
+        }
+        if ($toIso) {
+            $where .= " AND es.ENTRY_DATE <= TO_DATE(:cur_to, 'YYYY-MM-DD')";
+            $params['cur_to'] = $toIso;
+        }
+
+        if ($accNos !== null) {
+            if (empty($accNos)) {
+                return [];
+            }
+            // Oracle يحدّ قائمة IN بألف عنصر — دفعات آمنة ك movementBalancesFor
+            $out = [];
+            foreach (array_chunk($accNos, 900) as $chunk) {
+                $chunkParams = $params;
+                $inNames = [];
+                foreach (array_values($chunk) as $i => $no) {
+                    $key = 'cur_acc_'.$i;
+                    $inNames[] = ':'.$key;
+                    $chunkParams[$key] = (int) $no;
+                }
+                $out = $this->currencyBreakdownRows(
+                    $where.' AND es.ACC_NO IN ('.implode(',', $inNames).')',
+                    $chunkParams,
+                    $out
+                );
+            }
+
+            return $out;
+        }
+
+        // بلا قيود ACC_NO: النتيجة صغيرة أصلاً (حركات العملات الأجنبية عدد قليل)
+        return $this->currencyBreakdownRows($where, $params, []);
+    }
+
+    /** تنفيذ استعلام التفصيل ودمجه في خريطة قائمة / run the breakdown query and merge into a map. */
+    private function currencyBreakdownRows(string $where, array $params, array $out): array
+    {
+        $rows = DB::connection('oracle')->select("
+            SELECT es.ACC_NO,
+                   es.CUR_NO,
+                   NVL(SUM(es.MNT_MADIN), 0) AS DR_CUR,
+                   NVL(SUM(es.MNT_DAEN), 0) AS CR_CUR,
+                   NVL(SUM(es.MNT_MADIN_CUR), 0) AS DR_LOC,
+                   NVL(SUM(es.MNT_DAEN_CUR), 0) AS CR_LOC,
+                   MAX(es.C_PRICE) AS PRICE,
+                   COUNT(*) AS CNT
+            FROM ENTRY_SUB_VIEW_NEW es
+            {$where}
+            GROUP BY es.ACC_NO, es.CUR_NO
+        ", $params);
+
+        $currencyNos = array_values(array_unique(array_map(
+            fn ($row) => (int) (((array) $row)['CUR_NO'] ?? ((array) $row)['cur_no'] ?? 0),
+            $rows
+        )));
+        $currencyMap = $this->currencyDetailsFor($currencyNos);
+        $localCurrency = $this->currencyDetailsFor([self::LOCAL_CURRENCY_NO])[self::LOCAL_CURRENCY_NO] ?? null;
+
+        foreach ($rows as $row) {
+            $r = (array) $row;
+            $accNo = (int) ($r['ACC_NO'] ?? $r['acc_no'] ?? 0);
+            $curNo = (int) ($r['CUR_NO'] ?? $r['cur_no'] ?? 0);
+            $out[$accNo][$curNo] = [
+                'cur_no' => $curNo,
+                'currency' => $currencyMap[$curNo] ?? null,
+                'local_currency' => $localCurrency,
+                'debit' => (float) ($r['DR_CUR'] ?? $r['dr_cur'] ?? 0),
+                'credit' => (float) ($r['CR_CUR'] ?? $r['cr_cur'] ?? 0),
+                'net' => (float) ($r['DR_CUR'] ?? $r['dr_cur'] ?? 0) - (float) ($r['CR_CUR'] ?? $r['cr_cur'] ?? 0),
+                'local_debit' => (float) ($r['DR_LOC'] ?? $r['dr_loc'] ?? 0),
+                'local_credit' => (float) ($r['CR_LOC'] ?? $r['cr_loc'] ?? 0),
+                'local_net' => (float) ($r['DR_LOC'] ?? $r['dr_loc'] ?? 0) - (float) ($r['CR_LOC'] ?? $r['cr_loc'] ?? 0),
+                'price' => (float) ($r['PRICE'] ?? $r['price'] ?? 0),
+                'movements' => (int) ($r['CNT'] ?? $r['cnt'] ?? 0),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** معلومات العرض من جداول دليل العملات، لا من خريطة رموز داخل التطبيق. */
+    private function currencyDetailsFor(array $curNos): array
+    {
+        $curNos = array_values(array_unique(array_filter(array_map('intval', $curNos), fn ($n) => $n > 0)));
+        if (empty($curNos)) {
+            return [];
+        }
+
+        $binds = [];
+        $names = [];
+        foreach ($curNos as $i => $curNo) {
+            $key = 'currency_'.$i;
+            $names[] = ':'.$key;
+            $binds[$key] = $curNo;
+        }
+
+        $rows = DB::connection('oracle')->select(
+            'SELECT c.CUR_NO, c.CUR_NAME, MAX(cc.CODE) AS CODE
+             FROM CURRENCY c
+             LEFT JOIN CUR_CODE cc ON cc.CUR_NO = c.CUR_NO
+             WHERE c.CUR_NO IN ('.implode(',', $names).')
+             GROUP BY c.CUR_NO, c.CUR_NAME',
+            $binds
+        );
+
+        $out = [];
+        foreach ($rows as $row) {
+            $r = (array) $row;
+            $curNo = (int) ($r['CUR_NO'] ?? $r['cur_no'] ?? 0);
+            $out[$curNo] = [
+                'cur_no' => $curNo,
+                'name' => ArabicEncoding::fixMojibake($r['CUR_NAME'] ?? $r['cur_name'] ?? ''),
+                'code' => trim((string) ($r['CODE'] ?? $r['code'] ?? '')) ?: null,
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -2602,6 +2798,9 @@ class AccountController extends Controller
     {
         $sql = $this->movementAggregateSql($fromIso, $toIso);
         $rows = DB::connection('oracle')->select($sql, $this->movementAggregateParams);
+        // تفصيل العملات الأجنبية يُجلب مع الخريطة نفسها (نتيجة صغيرة أصلاً)
+        // so each bucket carries its own currency detail for display and roll-up.
+        $currencies = $this->currencyBreakdownFor(null, $fromIso, $toIso);
 
         $map = [];
         foreach ($rows as $row) {
@@ -2612,6 +2811,7 @@ class AccountController extends Controller
                 'credit' => (float) ($r['CR'] ?? $r['cr'] ?? 0),
                 'net' => (float) ($r['NET'] ?? $r['net'] ?? 0),
                 'movements' => (int) ($r['CNT'] ?? $r['cnt'] ?? 0),
+                'currencies' => array_values($currencies[$accNo] ?? []),
             ];
         }
 
@@ -2629,6 +2829,7 @@ class AccountController extends Controller
         }
 
         $buckets = [];
+        $currencies = $this->currencyBreakdownFor(array_values($accNos), $fromIso, $toIso);
         // Oracle يحدّ قائمة IN بألف عنصر — تُقسَّم الصفحة إلى دفعات آمنة
         foreach (array_chunk($accNos, 900) as $chunk) {
             $inNames = [];
@@ -2646,35 +2847,35 @@ class AccountController extends Controller
             }
 
             $dateCond = '';
-            $from = 'ENTRY_SUB es';
-            if ($fromIso || $toIso) {
-                $from = 'ENTRY_SUB es INNER JOIN ENTRY_MAIN em ON em.ENTRY_NO = es.ENTRY_NO';
-                if ($fromIso) {
-                    $dateCond .= " AND em.ENTRY_DATE >= TO_DATE(:agg_from, 'YYYY-MM-DD')";
-                }
-                if ($toIso) {
-                    $dateCond .= " AND em.ENTRY_DATE <= TO_DATE(:agg_to, 'YYYY-MM-DD')";
-                }
+            // VIEW_NEW يحمل ENTRY_DATE مباشرة: لا ربط بـ ENTRY_MAIN لتصفية الفترة
+            // VIEW_NEW carries ENTRY_DATE itself: no header join needed for the period
+            if ($fromIso) {
+                $dateCond .= " AND es.ENTRY_DATE >= TO_DATE(:agg_from, 'YYYY-MM-DD')";
+            }
+            if ($toIso) {
+                $dateCond .= " AND es.ENTRY_DATE <= TO_DATE(:agg_to, 'YYYY-MM-DD')";
             }
 
-            $rows = DB::connection('oracle')->select("
+            $rows = DB::connection('oracle')->select('
                 SELECT es.ACC_NO,
-                       NVL(SUM(CASE WHEN es.ENTRY_MNT > 0 THEN es.ENTRY_MNT ELSE 0 END), 0) AS DR,
-                       NVL(SUM(CASE WHEN es.ENTRY_MNT < 0 THEN ABS(es.ENTRY_MNT) ELSE 0 END), 0) AS CR,
-                       NVL(SUM(es.ENTRY_MNT), 0) AS NET,
+                       NVL(SUM(es.MNT_MADIN_CUR), 0) AS DR,
+                       NVL(SUM(es.MNT_DAEN_CUR), 0) AS CR,
+                       NVL(SUM(es.MNT_MADIN_CUR - es.MNT_DAEN_CUR), 0) AS NET,
                        COUNT(*) AS CNT
-                FROM {$from}
-                WHERE es.ACC_NO IN (".implode(',', $inNames)."){$dateCond}
+                FROM ENTRY_SUB_VIEW_NEW es
+                WHERE es.ACC_NO IN ('.implode(',', $inNames)."){$dateCond}
                 GROUP BY es.ACC_NO
             ", $params);
 
             foreach ($rows as $row) {
                 $r = (array) $row;
-                $buckets[(int) ($r['ACC_NO'] ?? $r['acc_no'] ?? 0)] = [
+                $rowAccNo = (int) ($r['ACC_NO'] ?? $r['acc_no'] ?? 0);
+                $buckets[$rowAccNo] = [
                     'debit' => (float) ($r['DR'] ?? $r['dr'] ?? 0),
                     'credit' => (float) ($r['CR'] ?? $r['cr'] ?? 0),
                     'net' => (float) ($r['NET'] ?? $r['net'] ?? 0),
                     'movements' => (int) ($r['CNT'] ?? $r['cnt'] ?? 0),
+                    'currencies' => array_values($currencies[$rowAccNo] ?? []),
                 ];
             }
         }
@@ -2756,7 +2957,7 @@ class AccountController extends Controller
     /** دلو فارغ / empty roll-up bucket. */
     private function emptyBucket(): array
     {
-        return ['debit' => 0.0, 'credit' => 0.0, 'net' => 0.0, 'movements' => 0];
+        return ['debit' => 0.0, 'credit' => 0.0, 'net' => 0.0, 'movements' => 0, 'currencies' => []];
     }
 
     /** إضافة دلو حساب إلى دلو أب / accumulate a child bucket into its parent. */
@@ -2767,6 +2968,25 @@ class AccountController extends Controller
         $into['credit'] += (float) $add['credit'];
         $into['net'] += (float) $add['net'];
         $into['movements'] += (int) $add['movements'];
+
+        // تفصيل العملات الأجنبية يترقّى مع الأب: مدين/دائن بالعملة الأجنبية نفسها
+        // (لا يُخلط بمجموع محلي)، والسعر المعروض أقصى سعر ورد في الحركات.
+        // The foreign-currency detail rolls up too: amounts stay in their own
+        // currency (never mixed into the local total), price keeps the max seen.
+        foreach (($add['currencies'] ?? []) as $curNo => $cb) {
+            $existing = $into['currencies'][$curNo] ?? null;
+            $into['currencies'][$curNo] = [
+                'cur_no' => $curNo,
+                'debit' => ($existing['debit'] ?? 0.0) + (float) $cb['debit'],
+                'credit' => ($existing['credit'] ?? 0.0) + (float) $cb['credit'],
+                'net' => ($existing['net'] ?? 0.0) + (float) $cb['net'],
+                'local_debit' => ($existing['local_debit'] ?? 0.0) + (float) ($cb['local_debit'] ?? 0),
+                'local_credit' => ($existing['local_credit'] ?? 0.0) + (float) ($cb['local_credit'] ?? 0),
+                'local_net' => ($existing['local_net'] ?? 0.0) + (float) ($cb['local_net'] ?? 0),
+                'price' => max((float) ($existing['price'] ?? 0), (float) ($cb['price'] ?? 0)),
+                'movements' => ($existing['movements'] ?? 0) + (int) $cb['movements'],
+            ];
+        }
 
         return $into;
     }
@@ -2846,6 +3066,7 @@ class AccountController extends Controller
             'credit' => $b['credit'],
             'balance' => $b['net'],
             'movements' => $b['movements'],
+            'currencies' => $b['currencies'],
             'stored_balance' => $c['stored_balance'],
             'limited_balance' => $c['limited_balance'] !== null ? (float) $c['limited_balance'] : null,
             'stopping_acc' => $c['stopping_acc'],
@@ -2966,10 +3187,14 @@ class AccountController extends Controller
             'seq' => isset($r['SEQ']) || isset($r['seq']) ? (int) ($r['SEQ'] ?? $r['seq']) : null,
             'acc_date' => $r['ACC_DATE'] ?? $r['acc_date'] ?? null,
             'cur_no' => $this->currencyOfChartNumber($accNo),
+            'currency' => $this->currencyDetailsFor([
+                $this->currencyOfChartNumber($accNo),
+            ])[$this->currencyOfChartNumber($accNo)] ?? null,
             'debit' => $b['debit'],
             'credit' => $b['credit'],
             'balance' => $b['net'],
             'movements' => $b['movements'],
+            'currencies' => $b['currencies'],
             'account_count' => 1,
             'direct_count' => 0,
             'children_count' => 0,
