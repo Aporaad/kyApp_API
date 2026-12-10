@@ -118,10 +118,13 @@ test('the creation reference carries the dictionaries and the estimated numbers'
 
     $data = $response->json('data');
 
-    // الفئة الوحيدة المقبولة في هذه المرحلة هي 1 عادية (القرار المعتمد)
-    // The only accepted kind this phase is 1 (normal) — the approved decision.
-    expect($data['bill_kinds'])->toHaveCount(1)
+    // القاموس يعرض الفئات الأربع، والواجهة تخفي الملغية في الإنشاء.
+    // The dictionary exposes all four kinds; the client hides cancelled during creation.
+    expect($data['bill_kinds'])->toHaveCount(4)
         ->and($data['bill_kinds'][0]['value'])->toBe(1)
+        ->and($data['bill_kinds'][1]['value'])->toBe(2)
+        ->and($data['bill_kinds'][2]['value'])->toBe(3)
+        ->and($data['bill_kinds'][3]['value'])->toBe(4)
         ->and($data['bill_type']['value'])->toBe(2)
         ->and($data['default_measurements'])->not->toBeEmpty()
         ->and(count($data['model_families']))->toBe(12)
@@ -233,10 +236,10 @@ test('a bill with missing required fields is refused 422 before any write', func
         'finance' => ['paid' => 500, 'credit_account' => 41210001],
     ])->assertStatus(422);
 
-    // فئة غير عادية مرفوضة في هذه المرحلة / a non-normal kind is refused this phase
+    // قيمة خارج القيم الأربع مرفوضة / a value outside the four supported kinds is refused
     $this->postJson('/api/tailoring/create/bills', [
         'customer' => ['mode' => 'existing', 'cust_no' => 1],
-        'header' => ['bill_kind' => 2],
+        'header' => ['bill_kind' => 5],
         'models' => [[
             'shape_style_no' => 1,
             'measurements' => ['l1' => 38, 'l5' => 14],

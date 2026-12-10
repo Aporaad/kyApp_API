@@ -14,14 +14,14 @@ use Illuminate\Support\Facades\DB;
  * ── كل رقم هنا مقروء من مخطط ACCOUNTS الحيّ لا مُخمَّن (المرحلة 0 من الخطة):
  *    • `CUTTING_OR_SLAES = 1` يميّز صفوف التفصيل داخل SALES_BILL المشترك (المبيعات = 2).
  *    • كل فواتير التفصيل في 2026 نوعها `BILL_TYPE = 2` (آجل) — مقيس.
- *    • هذه المرحلة تقبل `BILLS_KINDS = 1` (عادية) حصراً بقرار المستخدم؛ الفئات 2/3/4 مؤجلة.
+ *    • BILLS_KINDS: 1 عادية، 2 موقفة، 3 ملغية، 4 معلقة.
  *    • لا نكتب مستند مخزون مستقلاً؛ ITEM_MOVE_D VIEW مشتق من الفاتورة وقطعها تلقائياً.
  *    • `OHID` مفتاح أساسي يُركّبه زناد SEQ_BILL_TRG قبل الإدراج، فلا يُكتب من التطبيق.
  *    • الترحيل ليس زناداً: الفاتورة تحتاج ENTRY_MAIN + ENTRY_SUB صراحةً (FK على ENTRY_NO).
  * ── Every constant below was measured on the live ACCOUNTS schema (Phase 0), not guessed:
  *    CUTTING_OR_SLAES = 1 discriminates tailoring rows in the shared SALES_BILL (sales = 2),
- *    every 2026 tailoring bill is BILL_TYPE = 2 (credit), this phase accepts BILLS_KINDS = 1
- *    only (user decision; kinds 2/3/4 deferred), no separate stock document is written (the
+ *    every 2026 tailoring bill is BILL_TYPE = 2 (credit), BILLS_KINDS values are 1/2/3/4,
+ *    no separate stock document is written (the
  *    ITEM_MOVE_D view derives movements), OHID is composed by the BEFORE INSERT trigger, and posting
  *    is NOT trigger driven — a bill needs an explicit ENTRY_MAIN + ENTRY_SUB (ENTRY_NO is a FK).
  */
@@ -38,8 +38,7 @@ final class TailoringPolicy
     /** تسمية نوع الفاتورة كما يقرأها العاملون / the bill-type label as the staff read it */
     public const BILL_TYPE_LABEL = 'آجل';
 
-    /** فئة الفاتورة الوحيدة المقبولة في هذه المرحلة: 1 عادية (القرار المعتمد) */
-    /** The only bill kind accepted in this phase: 1 (normal) — the approved decision. */
+    /** الفئة الافتراضية: 1 عادية / default bill kind: normal. */
     public const BILL_KIND = 1;
 
     /** فئة الفاتورة الافتراضية المعروضة في الواجهة / the default bill kind shown in the UI */
@@ -297,6 +296,9 @@ final class TailoringPolicy
     {
         $kinds = [
             ['value' => 1, 'label' => 'عادية'],
+            ['value' => 2, 'label' => 'موقفة'],
+            ['value' => 3, 'label' => 'ملغية'],
+            ['value' => 4, 'label' => 'معلقة'],
         ];
 
         return [

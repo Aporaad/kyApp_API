@@ -25,6 +25,29 @@ use Illuminate\Support\Facades\DB;
 final class TailoringPosting
 {
     /**
+     * إنشاء رأس قيد للمسودة الموقوفة بلا أي أطراف في ENTRY_SUB.
+     * Create a journal header for a stopped draft without any ENTRY_SUB lines.
+     */
+    public static function createEmptyEntry(string $date, string $details): int
+    {
+        $year = (int) substr($date, 0, 4);
+        $entryNo = TailoringNumbering::nextEntryNo($year);
+
+        DB::connection('oracle')->insert(
+            'INSERT INTO ACCOUNTS.ENTRY_MAIN (ENTRY_NO, DETAILS, ENTRY_DATE, ENTRY_TYPE_NO)
+             VALUES (:entry_no, :details, TO_DATE(:entry_date, \'YYYY-MM-DD\'), :type_no)',
+            [
+                'entry_no' => $entryNo,
+                'details' => self::arabic(self::clip($details, 250)),
+                'entry_date' => $date,
+                'type_no' => TailoringPolicy::ENTRY_TYPE_TAILORING,
+            ]
+        );
+
+        return $entryNo;
+    }
+
+    /**
      * ترحيل فاتورة التفصيل — يُرجع رقم القيد المُنشأ
      * Post a cutting bill — returns the created entry number.
      *

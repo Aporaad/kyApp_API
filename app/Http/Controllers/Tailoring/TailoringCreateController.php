@@ -325,23 +325,25 @@ class TailoringCreateController extends Controller
             ? (string) $header['details']
             : 'عليكم فاتورة تفصيل آجلة رقم '.$manualNo;
 
-        // 1) القيد أولاً — ENTRY_NO مفتاح أجنبي غير فارغ على الرأس
-        // 1) The entry first — ENTRY_NO is a NOT NULL foreign key on the header.
-        $entryNo = TailoringPosting::postBill([
-            'date' => (string) $payload['date'],
-            'manual_no' => $manualNo,
-            'cust_no' => $customer['cust_no'],
-            'total' => $total,
-            'paid' => $paid,
-            'party_account' => (int) $payload['party_account'],
-            'credit_account' => (int) $finance['credit_account'],
-            // حساب العربون يُحفظ دائماً كما أُرسل — العربون صفر لا يلغيه (طلب المستخدم الحرفي 2026-11-30).
-            // The deposit account is always saved as sent — a zero deposit keeps it (literal request 2026-11-30).
-            'cash_account' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
-            'note' => $details,
-            'cust_name' => (string) ($customer['cust_name'] ?? ''),
-            'pieces' => $payload['pieces_count'],
-        ]);
+        // الموقوفة تحفظ برأس قيد فقط كي تملأ ENTRY_NO؛ بلا أي أطراف في ENTRY_SUB.
+        // Stopped bills get only an ENTRY_MAIN header to satisfy ENTRY_NO; no ENTRY_SUB lines.
+        $entryNo = (int) $header['bill_kind'] === 2
+            ? TailoringPosting::createEmptyEntry((string) $payload['date'], $details)
+            : TailoringPosting::postBill([
+                'date' => (string) $payload['date'],
+                'manual_no' => $manualNo,
+                'cust_no' => $customer['cust_no'],
+                'total' => $total,
+                'paid' => $paid,
+                'party_account' => (int) $payload['party_account'],
+                'credit_account' => (int) $finance['credit_account'],
+                // حساب العربون يُحفظ دائماً كما أُرسل — العربون صفر لا يلغيه (طلب المستخدم الحرفي 2026-11-30).
+                // The deposit account is always saved as sent — a zero deposit keeps it (literal request 2026-11-30).
+                'cash_account' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
+                'note' => $details,
+                'cust_name' => (string) ($customer['cust_name'] ?? ''),
+                'pieces' => $payload['pieces_count'],
+            ]);
 
         // 2) الرأس — OHID يتركه الزناد
         // 2) The header — the trigger composes OHID.
@@ -393,10 +395,7 @@ class TailoringCreateController extends Controller
             // A bill with no deposit, no known customer and no worker link saves
             // suspended (4) — computed from this payload's own data (the save used to
             // die on "Undefined variable $custKnown").
-            'bills_kinds' => ($paid === 0.0
-                                && empty($finance['cust_known'])
-                                && ($customer['worker_type'] ?? null) === null)
-                ? 4 : TailoringPolicy::BILL_KIND,
+            'bills_kinds' => (int) $header['bill_kind'],
             'branch_no' => $payload['branch_no'],
             'created_by' => $payload['created_by'],
             'created_by_name' => TailoringDocumentWriter::clip($payload['created_by_name'], 100),
@@ -523,14 +522,16 @@ class TailoringCreateController extends Controller
         //    SANF_PRICE is the first piece's STK_COST (not the piece price, not the cost
         //    sum) and no OHID. The legacy is inconsistent on multi-piece bills; the
         //    measured cases are one piece ⇒ its STK_COST, two pieces ⇒ the first's (22188).
-        TailoringDocumentWriter::insertDetail([
-            'bill_no' => $billNo,
-            'year' => $year,
-            'sanf_price' => $firstStkCost,
-            'qty' => $piecesCount,
-            'pcs' => $piecesCount,
-            'seq' => TailoringNumbering::nextDetailSeq(),
-        ]);
+        if ($piecesCount > 0) {
+            TailoringDocumentWriter::insertDetail([
+                'bill_no' => $billNo,
+                'year' => $year,
+                'sanf_price' => $firstStkCost,
+                'qty' => $piecesCount,
+                'pcs' => $piecesCount,
+                'seq' => TailoringNumbering::nextDetailSeq(),
+            ]);
+        }
 
         return [
             'bill_no' => $billNo,
@@ -557,10 +558,16 @@ class TailoringCreateController extends Controller
      */
     public function prepareWritePayload(Request $request, bool $deferCreation = false, bool $forEdit = false)
     {
+        $stoppedDraft = (int) $request->input('header.bill_kind') === 2;
+        if ($stoppedDraft) {
+            // المسودة الموقوفة تُحفظ كرأس فقط؛ تجاهل أي نماذج جزئية واردة دون إنشاء صفوف لها.
+            // A stopped draft is header-only; ignore partial model payloads and create no rows.
+            $request->merge(['models' => []]);
+        }
         $validator = Validator::make($request->all(), [
-            'customer.mode' => 'required|in:existing,new',
-            'customer.cust_no' => 'required_if:customer.mode,existing|integer|min:1',
-            'customer.name' => 'required_if:customer.mode,new|string|max:150',
+            'customer.mode' => $stoppedDraft ? 'nullable|in:existing,new' : 'required|in:existing,new',
+            'customer.cust_no' => $stoppedDraft ? 'nullable|integer|min:1' : 'required_if:customer.mode,existing|integer|min:1',
+            'customer.name' => $stoppedDraft ? 'nullable|string|max:150' : 'required_if:customer.mode,new|string|max:150',
             'customer.phone' => 'nullable|string|max:15',
             'customer.address' => 'nullable|string|max:120',
             'customer.worker_type' => 'nullable|in:employee,cutter,tailor',
@@ -569,7 +576,7 @@ class TailoringCreateController extends Controller
             // وبلا ربط عامل تُرسل معلقة (طلب المستخدم الحرفي)
             // Creation accepts ordinary (1) and suspended (4) — a bill with no deposit,
             // no known customer and no worker link is sent suspended (literal request).
-            'header.bill_kind' => $forEdit ? 'required|integer|in:1,2,3,4' : 'required|integer|in:1,4',
+            'header.bill_kind' => $forEdit ? 'required|integer|in:1,2,3,4' : 'required|integer|in:1,2,4',
             'header.manual_bill_no' => $forEdit ? 'nullable|integer|min:1' : 'nullable',
             'header.date' => $forEdit ? 'nullable|date_format:Y-m-d' : 'nullable',
             'header.ref_no' => 'nullable|string|max:20',
@@ -577,11 +584,11 @@ class TailoringCreateController extends Controller
             'header.urgent' => 'nullable|boolean',
             'header.giving_note' => 'nullable|string|max:100',
             'header.details' => 'nullable|string|max:180',
-            'models' => $forEdit
+            'models' => $stoppedDraft ? 'nullable|array|max:'.TailoringPolicy::MAX_MODELS : ($forEdit
                 ? 'present|array|max:'.TailoringPolicy::MAX_MODELS
-                : 'required|array|min:1|max:'.TailoringPolicy::MAX_MODELS,
+                : 'required|array|min:1|max:'.TailoringPolicy::MAX_MODELS),
             'models.*.seq_no' => $forEdit ? 'nullable|integer|min:1' : 'nullable',
-            'models.*.shape_style_no' => 'required|integer|min:1|max:12',
+            'models.*.shape_style_no' => $stoppedDraft ? 'nullable|integer|min:1|max:12' : 'required|integer|min:1|max:12',
             // «تأجيل الطلبات»: موديل يُحفظ بلا الحقول الإلزامية
             // "Postpone orders": a model saved without the mandatory fields.
             'models.*.deferred' => 'nullable|boolean',
@@ -610,12 +617,12 @@ class TailoringCreateController extends Controller
             'models.*.specs.mobile_pocket' => 'nullable|string|max:30',
             'models.*.specs.tipper_type' => $forEdit ? 'nullable|string|max:30' : 'nullable|string|in:A,B,AA,BB',
             'models.*.specs.pen_pocket' => 'nullable|string|max:30',
-            'models.*.pieces' => $forEdit
+            'models.*.pieces' => $stoppedDraft ? 'nullable|array|max:'.TailoringPolicy::MAX_PIECES : ($forEdit
                 ? 'present|array|max:'.TailoringPolicy::MAX_PIECES
                 // «تأجيل الطلبات»: الموديل المؤجَّل يُحفظ بلا قماش — الفحص اليدوي أدناه
                 // "Postpone orders": a deferred model saves without fabrics — the
                 // manual check below.
-                : 'present|array|max:'.TailoringPolicy::MAX_PIECES,
+                : 'present|array|max:'.TailoringPolicy::MAX_PIECES),
             'models.*.pieces.*.seq_no1' => $forEdit ? 'nullable|integer|min:1' : 'nullable',
             'models.*.pieces.*.sanf_no' => 'required|integer|min:1',
             'models.*.pieces.*.sanf_dno' => 'required|integer|min:1',
@@ -634,11 +641,11 @@ class TailoringCreateController extends Controller
             'models.*.pieces.*.tatryz_in' => 'nullable|boolean',
             'models.*.pieces.*.tatryz_no' => 'nullable|integer|min:1',
             'models.*.pieces.*.habna_duabl' => 'nullable|boolean',
-            'finance.paid' => 'required|numeric|min:0',
+            'finance.paid' => $stoppedDraft ? 'nullable|numeric|min:0' : 'required|numeric|min:0',
             'finance.cust_known' => 'nullable|boolean',
             'finance.acc_no' => $forEdit ? 'nullable|integer|min:1' : 'nullable',
             'finance.total' => $forEdit ? 'nullable|numeric|min:0' : 'nullable',
-            'finance.credit_account' => 'required|integer|min:1',
+            'finance.credit_account' => $stoppedDraft ? 'nullable|integer|min:1' : 'required|integer|min:1',
             'finance.cash_account' => 'nullable|integer|min:1',
             'finance.discount' => $forEdit ? 'nullable|numeric|min:0' : 'nullable',
             'finance.discount_rate' => $forEdit ? 'nullable|numeric|min:0|max:100' : 'nullable',
@@ -665,9 +672,21 @@ class TailoringCreateController extends Controller
         }
 
         $data = $validator->validated();
+        if ($stoppedDraft) {
+            // تحفظ الفئة 2 رأس الفاتورة فقط؛ لا تنشئ قطعاً أو أثراً مخزونياً غير مكتمل.
+            // Kind 2 stores the invoice header only; incomplete pieces must not create stock rows.
+            $data['models'] = [];
+            $data['finance'] = $data['finance'] ?? [];
+            $data['finance']['paid'] = 0.0;
+            $data['finance']['credit_account'] = (int) ($data['finance']['credit_account'] ?? TailoringPolicy::REVENUE_ACCOUNT);
+            $data['finance']['cash_account'] = null;
+            $data['customer'] = $data['customer'] ?? [];
+        }
 
         // ── العميل ── / ── The customer ──
-        $customerResult = $this->resolveCustomer($request, $data['customer'], $deferCreation, $forEdit);
+        $customerResult = $stoppedDraft && empty($data['customer']['mode'])
+            ? ['customer' => ['cust_no' => null, 'cust_name' => null, 'phone' => null, 'address' => null, 'acc_no' => null], 'created' => false]
+            : $this->resolveCustomer($request, $data['customer'], $deferCreation, $forEdit);
 
         if ($customerResult instanceof JsonResponse) {
             return $customerResult;
@@ -742,7 +761,7 @@ class TailoringCreateController extends Controller
         // حساب العربون المُرسَل يُتحقق من وجوده حتى مع عربون صفر — لا يُحفظ رقم غير موجود.
         // A sent deposit account is existence-checked even with a zero deposit — no
         // phantom account number is stored.
-        if (($finance['cash_account'] ?? null) !== null) {
+        if (! $stoppedDraft && ($finance['cash_account'] ?? null) !== null) {
             $cashExists = (array) DB::connection('oracle')->selectOne(
                 'SELECT ACC_NO FROM ACCOUNTS.CHART_ACC WHERE ACC_NO = :no',
                 ['no' => (int) $finance['cash_account']]
@@ -757,7 +776,7 @@ class TailoringCreateController extends Controller
             }
         }
 
-        $creditExists = (array) DB::connection('oracle')->selectOne(
+        $creditExists = $stoppedDraft ? ['ACC_NO' => TailoringPolicy::REVENUE_ACCOUNT] : (array) DB::connection('oracle')->selectOne(
             'SELECT ACC_NO FROM ACCOUNTS.CHART_ACC WHERE ACC_NO = :no',
             ['no' => (int) $finance['credit_account']]
         );
@@ -1052,7 +1071,7 @@ class TailoringCreateController extends Controller
 
         // المستعجل: ملاحظة الموعد تحمل التاريخ والوقت نصاً (لا عمود لهما)
         // Urgent: the note carries the date and time as text (they have no column).
-        if ($urgent && trim((string) ($header['giving_note'] ?? '')) === '') {
+        if (! $stoppedDraft && $urgent && trim((string) ($header['giving_note'] ?? '')) === '') {
             return response()->json([
                 'success' => false,
                 'message' => 'موعد الاستلام مطلوب عند الاستعجال / A delivery note is required for urgent bills',

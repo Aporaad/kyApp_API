@@ -145,6 +145,7 @@ test('financial total and piece prices pass validation before the revision guard
     Sanctum::actingAs(tailoringEditAdmin(), ['*']);
     $this->patchJson('/api/tailoring/edit/bills/22207/2026', [
         'expected_revision' => str_repeat('b', 64),
+        'header' => ['bill_kind' => 4],
         'finance' => ['total' => 1234.56],
         'piece_prices' => [],
     ])->assertConflict()

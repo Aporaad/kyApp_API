@@ -20,6 +20,106 @@ use Illuminate\Support\Facades\DB;
 final class TailoringFinancialUpdate
 {
     /**
+     * إزالة أثر الفاتورة عند إلغائها، مع إبقاء طرفي العربون إن وُجد.
+     * Remove the invoice posting on cancellation, retaining both deposit sides when present.
+     */
+    public static function cancelBill(array $snapshot): void
+    {
+        $entryNo = (int) ($snapshot['identity']['entry_no'] ?? 0);
+        if ($entryNo <= 0) {
+            throw new \RuntimeException('لا يوجد قيد لإلغائه / No journal entry is linked for cancellation');
+        }
+
+        $locked = (array) DB::connection('oracle')->selectOne(
+            'SELECT ENTRY_NO FROM ACCOUNTS.ENTRY_MAIN WHERE ENTRY_NO = :entry_no FOR UPDATE',
+            ['entry_no' => $entryNo]
+        );
+        if ($locked === []) {
+            throw new \RuntimeException('القيد المرتبط غير موجود / The linked journal entry no longer exists');
+        }
+
+        // الفاتورة الموقوفة تملك رأساً فارغاً فقط؛ يبقى مرتبطاً لأن SALES_BILL.ENTRY_NO إلزامي.
+        // A stopped bill has only an empty header; keep it linked because SALES_BILL.ENTRY_NO is required.
+        if ((int) ($snapshot['identity']['bill_kind'] ?? 0) === 2
+            && ($snapshot['journal']['lines'] ?? []) === []) {
+            return;
+        }
+
+        if (! self::matchesInvoice($snapshot)) {
+            throw new \RuntimeException('حركات القيد لا تطابق الفاتورة بأمان / Journal lines do not match the invoice safely');
+        }
+
+        $billNo = (int) $snapshot['identity']['bill_no'];
+        $year = (int) $snapshot['identity']['year'];
+        $paid = (float) ($snapshot['finance']['paid'] ?? 0);
+
+        if ($paid <= 0) {
+            $links = $snapshot['external_links'] ?? [];
+            foreach ($links as $name => $count) {
+                if ($name !== 'entry_audit' && (int) $count > 0) {
+                    throw new \RuntimeException('لا يمكن حذف القيد لوجود مستندات مرتبطة به / The journal has linked documents');
+                }
+            }
+
+            $affectedAccounts = array_map(
+                static fn (array $line): int => (int) CuttingViewReader::num($line, 'ACC_NO'),
+                $snapshot['journal']['lines'] ?? []
+            );
+            DB::connection('oracle')->update(
+                'UPDATE ACCOUNTS.SALES_BILL SET ENTRY_NO = NULL WHERE BILL_NO = :bill_no AND YEAR = :year',
+                ['bill_no' => $billNo, 'year' => $year]
+            );
+            DB::connection('oracle')->delete(
+                'DELETE FROM ACCOUNTS.ENTRY_MAIN_PRIVILAGE WHERE ENTRY_NO = :entry_no',
+                ['entry_no' => $entryNo]
+            );
+            DB::connection('oracle')->delete(
+                'DELETE FROM ACCOUNTS.ENTRY_SUB WHERE ENTRY_NO = :entry_no',
+                ['entry_no' => $entryNo]
+            );
+            DB::connection('oracle')->delete(
+                'DELETE FROM ACCOUNTS.ENTRY_MAIN WHERE ENTRY_NO = :entry_no',
+                ['entry_no' => $entryNo]
+            );
+            self::rebalance($entryNo, $affectedAccounts);
+
+            return;
+        }
+
+        $manualNo = (int) $snapshot['identity']['manual_bill_no'];
+        $custNo = (int) $snapshot['header']['cust_no'];
+        $texts = TailoringPosting::lineTexts($manualNo, (string) $snapshot['header']['cust_name']);
+        $depositTexts = [$texts['cash'], $texts['deposit']];
+        $kept = [];
+        foreach (($snapshot['journal']['lines'] ?? []) as $line) {
+            $text = ArabicEncoding::fixMojibake((string) CuttingViewReader::txt($line, 'SUB_DETAILS'));
+            if (in_array($text, $depositTexts, true)) {
+                $kept[] = (int) CuttingViewReader::num($line, 'SEQ');
+            }
+        }
+        if (count($kept) !== 2 || count($snapshot['journal']['lines'] ?? []) !== 4) {
+            throw new \RuntimeException('تركيب قيد العربون غير متوقع / Unexpected deposit journal structure');
+        }
+
+        $affectedAccounts = array_fill_keys(array_map(
+            static fn (array $line): int => (int) CuttingViewReader::num($line, 'ACC_NO'),
+            $snapshot['journal']['lines'] ?? []
+        ), true);
+        foreach (($snapshot['journal']['lines'] ?? []) as $line) {
+            $seq = (int) CuttingViewReader::num($line, 'SEQ');
+            if (in_array($seq, $kept, true)) {
+                continue;
+            }
+            DB::connection('oracle')->delete(
+                'DELETE FROM ACCOUNTS.ENTRY_SUB WHERE ENTRY_NO = :entry_no AND SEQ = :seq',
+                ['entry_no' => $entryNo, 'seq' => $seq]
+            );
+        }
+
+        self::rebalance($entryNo, array_keys($affectedAccounts));
+    }
+
+    /**
      * تطبيق التعديل المالي على القيد الحالي.
      * Apply a financial change to the existing journal entry.
      */
