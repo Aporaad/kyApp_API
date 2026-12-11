@@ -154,7 +154,7 @@ class SessionPolicy
 
         // الجلسات القديمة المنشأة قبل هذا النظام (`EXPIRES_AT IS NULL`) تُقبل وتمنح مهلة كاملة
         // Legacy sessions without an expiry are accepted and granted a full idle window
-        if ($expiresAt !== null && $expiresAt->isPast()) {
+        if ($expiresAt !== null && $expiresAt->lt(self::dbNow())) {
             $this->discard($accessToken);
 
             return false;
@@ -257,6 +257,9 @@ class SessionPolicy
     private function slide(PersonalAccessToken $token, int $idleMinutes): void
     {
         $thresholdMinutes = max(1, $this->settings->int('session_touch_threshold_minutes', 5));
+        // سقف للعتبة بنصف المهلة: لو كانت المهلة 15 والعتبة 10 لتجاهل التجديد أول 10 دقائق
+        // Cap the threshold at half the idle window so a large threshold never starves sliding renewal
+        $effectiveThreshold = min($thresholdMinutes, max(1, intdiv($idleMinutes, 2)));
 
         // الموعد يُحسب على ساعة القاعدة لا ساعة PHP: العمود يقارَن لاحقاً بـ `SYSDATE` في شاشة
         // الجلسات، وبكتابة واحدة متّقة المرجع تصحّ القراءة والمقارنة والصدور للعميل معاً
@@ -268,7 +271,7 @@ class SessionPolicy
 
         // لا كتابة إذا كان الانتهاء الحالي أبعد من الأفق الجديد مطروحاً منه العتبة
         // Skip the write when the current expiry already reaches beyond the new horizon
-        if ($expiresAt !== null && $expiresAt->gte($newExpiry->copy()->subMinutes($thresholdMinutes))) {
+        if ($expiresAt !== null && $expiresAt->gte($newExpiry->copy()->subMinutes($effectiveThreshold))) {
             return;
         }
 

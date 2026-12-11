@@ -130,7 +130,8 @@ final class TailoringFinancialUpdate
         ?string $date,
         int $manualNo,
         int $custNo,
-        string $custName
+        string $custName,
+        bool $depositOnly = false
     ): void {
         $entryNo = (int) $oldSnapshot['identity']['entry_no'];
         if ($entryNo <= 0) {
@@ -175,7 +176,7 @@ final class TailoringFinancialUpdate
                 AND (INVOICE_NO = :invoice_no OR GIVING = :cust_no)',
             ['entry_no' => $entryNo, 'invoice_no' => $oldManual, 'cust_no' => $oldCustNo]
         );
-        foreach (self::targetLines($newFinance, $manualNo, $custNo, $custName) as $line) {
+        foreach (self::targetLines($newFinance, $manualNo, $custNo, $custName, $depositOnly) as $line) {
             self::appendLine($entryNo, $line['acc_no'], $line['amount'], $line['seq_price'], $manualNo, $custNo, $line['details']);
             $affectedAccounts[(int) $line['acc_no']] = true;
         }
@@ -265,12 +266,12 @@ final class TailoringFinancialUpdate
      * أطراف الفاتورة المستهدفة كما يكتبها النظام القديم.
      * Target invoice journal lines, matching the legacy document shape.
      */
-    private static function targetLines(array $finance, int $manualNo, int $custNo, string $custName): array
+    private static function targetLines(array $finance, int $manualNo, int $custNo, string $custName, bool $depositOnly = false): array
     {
         $total = round((float) $finance['total'], 2);
         $paid = round((float) $finance['paid'], 2);
         $texts = TailoringPosting::lineTexts($manualNo, $custName);
-        $lines = [
+        $lines = $depositOnly ? [] : [
             'party_sale' => [
                 'acc_no' => (int) $finance['acc_no'],
                 'amount' => self::accountAmount((int) $finance['acc_no'], $total, $finance, false),

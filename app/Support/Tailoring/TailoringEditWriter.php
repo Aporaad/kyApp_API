@@ -46,13 +46,13 @@ final class TailoringEditWriter
             $prepared['manual_no'] = (int) $old['identity']['manual_bill_no'];
             $this->assertEditableIdentity($request, $old);
             $newKind = (int) $prepared['header']['bill_kind'];
-            if ($newKind === 2 || $newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
-                $this->changeKindWithoutPosting($newKind, $old, $request);
+            if ($newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
+                $this->changeKindWithoutPosting($newKind, $old, $request, $prepared['finance']);
 
                 return TailoringEditSnapshot::read($billNo, $year);
             }
             $this->preserveRemovedEditFields($prepared, $old, $request);
-            if ($prepared['models'] === [] && $old['models'] !== []) {
+            if ($newKind !== 2 && $prepared['models'] === [] && $old['models'] !== []) {
                 throw new TailoringEditException(
                     'لا يمكن حذف كل موديلات الفاتورة / An invoice cannot be left without models',
                     422,
@@ -75,26 +75,28 @@ final class TailoringEditWriter
             $this->applyHeader($prepared, $old, $request);
             $this->applySalesDetail($prepared, $old);
 
-            if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
-                $this->postInvoiceJournal(
-                    $old,
-                    $prepared['finance'],
-                    (string) ($prepared['header']['details'] ?? $old['header']['details']),
-                    (string) $prepared['date'],
-                    (int) $prepared['manual_no'],
-                    (int) $prepared['customer']['cust_no'],
-                    (string) $prepared['customer']['cust_name']
-                );
-            } else {
-                TailoringFinancialUpdate::apply(
-                    $old,
-                    $prepared['finance'],
-                    (string) ($prepared['header']['details'] ?? $old['header']['details']),
-                    (string) $prepared['date'],
-                    (int) $prepared['manual_no'],
-                    (int) $prepared['customer']['cust_no'],
-                    (string) $prepared['customer']['cust_name']
-                );
+            if ($newKind !== 2) {
+                if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
+                    $this->postInvoiceJournal(
+                        $old,
+                        $prepared['finance'],
+                        (string) ($prepared['header']['details'] ?? $old['header']['details']),
+                        (string) $prepared['date'],
+                        (int) $prepared['manual_no'],
+                        (int) $prepared['customer']['cust_no'],
+                        (string) $prepared['customer']['cust_name']
+                    );
+                } else {
+                    TailoringFinancialUpdate::apply(
+                        $old,
+                        $prepared['finance'],
+                        (string) ($prepared['header']['details'] ?? $old['header']['details']),
+                        (string) $prepared['date'],
+                        (int) $prepared['manual_no'],
+                        (int) $prepared['customer']['cust_no'],
+                        (string) $prepared['customer']['cust_name']
+                    );
+                }
             }
             $this->touchAudit($old, $request);
 
@@ -114,8 +116,9 @@ final class TailoringEditWriter
         return $this->transaction(function () use ($request, $billNo, $year, $expected): array {
             $old = $this->lockedSnapshot($billNo, $year, $expected);
             $newKind = (int) ($request->input('header.bill_kind') ?? $old['identity']['bill_kind']);
-            if ($newKind === 2 || $newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
-                $this->changeKindWithoutPosting($newKind, $old, $request);
+            if ($newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
+                $finance = $this->financialPayload($request, $old);
+                $this->changeKindWithoutPosting($newKind, $old, $request, $finance);
 
                 return TailoringEditSnapshot::read($billNo, $year);
             }
@@ -158,26 +161,28 @@ final class TailoringEditWriter
             $this->applyFinancialHeader($request, $finance, $old);
             $this->applySalesDetail(['finance' => $finance, 'pieces_count' => $this->pieceCount($billNo, $year), 'gross' => $gross], $old);
 
-            if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
-                $this->postInvoiceJournal(
-                    $old,
-                    $finance,
-                    (string) ($request->input('header.details') ?? $old['header']['details']),
-                    (string) $old['identity']['date'],
-                    (int) $old['identity']['manual_bill_no'],
-                    (int) $old['header']['cust_no'],
-                    (string) $old['header']['cust_name']
-                );
-            } else {
-                TailoringFinancialUpdate::apply(
-                    $old,
-                    $finance,
-                    (string) ($request->input('header.details') ?? $old['header']['details']),
-                    (string) $old['identity']['date'],
-                    (int) $old['identity']['manual_bill_no'],
-                    (int) $old['header']['cust_no'],
-                    (string) $old['header']['cust_name']
-                );
+            if ($newKind !== 2) {
+                if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
+                    $this->postInvoiceJournal(
+                        $old,
+                        $finance,
+                        (string) ($request->input('header.details') ?? $old['header']['details']),
+                        (string) $old['identity']['date'],
+                        (int) $old['identity']['manual_bill_no'],
+                        (int) $old['header']['cust_no'],
+                        (string) $old['header']['cust_name']
+                    );
+                } else {
+                    TailoringFinancialUpdate::apply(
+                        $old,
+                        $finance,
+                        (string) ($request->input('header.details') ?? $old['header']['details']),
+                        (string) $old['identity']['date'],
+                        (int) $old['identity']['manual_bill_no'],
+                        (int) $old['header']['cust_no'],
+                        (string) $old['header']['cust_name']
+                    );
+                }
             }
             $this->touchAudit($old, $request);
 
@@ -322,7 +327,7 @@ final class TailoringEditWriter
         return $snapshot;
     }
 
-    private function changeKindWithoutPosting(int $newKind, array $old, Request $request): void
+    private function changeKindWithoutPosting(int $newKind, array $old, Request $request, array $finance = []): void
     {
         $oldKind = (int) $old['identity']['bill_kind'];
         if ($oldKind === 3) {
@@ -331,27 +336,67 @@ final class TailoringEditWriter
         if ($newKind === 3 && $oldKind !== 1) {
             throw new TailoringEditException('يمكن إلغاء الفاتورة العادية فقط / Only an ordinary invoice can be cancelled', 409, 'invalid_cancel_state');
         }
-        if ($newKind === 2 && $oldKind === 2) {
-            return;
-        }
-        if ($newKind !== 2 && $newKind !== 3) {
+        if (! in_array($newKind, [2, 3, 4], true)) {
             throw new TailoringEditException('فئة لا تتطلب هذا المسار / Unsupported no-posting kind', 422, 'invalid_bill_kind');
         }
 
-        $entryNo = (int) ($old['identity']['entry_no'] ?? 0);
-        if ($entryNo > 0) {
+        if ($newKind === 3) {
+            $entryNo = (int) ($old['identity']['entry_no'] ?? 0);
+            if ($entryNo <= 0) {
+                throw new TailoringEditException('لا يوجد قيد لإلغاء الفاتورة / No journal entry is linked for cancellation', 409, 'missing_journal');
+            }
             TailoringFinancialUpdate::cancelBill($old);
-        } elseif ($newKind === 3) {
-            throw new TailoringEditException('لا يوجد قيد لإلغاء الفاتورة / No journal entry is linked for cancellation', 409, 'missing_journal');
+            DB::connection('oracle')->update(
+                'UPDATE ACCOUNTS.SALES_BILL SET BILLS_KINDS = 3 WHERE BILL_NO = :bill_no AND YEAR = :year',
+                ['bill_no' => (int) $old['identity']['bill_no'], 'year' => (int) $old['identity']['year']]
+            );
+            $this->touchAudit($old, $request);
+
+            return;
         }
 
+        $entryNo = (int) ($old['identity']['entry_no'] ?? 0);
+        if ($entryNo <= 0) {
+            throw new TailoringEditException('لا يوجد رأس قيد مرتبط / No journal header is linked', 409, 'missing_journal');
+        }
+        $finance = array_merge($old['finance'], $finance);
+        $finance['paid'] = (float) ($finance['paid'] ?? 0);
+        // هذه الفئات لا تعيد تسعير الفاتورة؛ حافظ على إجماليها وخصوماتها المخزنة.
+        // These kinds do not reprice the invoice; preserve its stored total and discounts.
+        $finance['total'] = (float) ($old['finance']['total'] ?? 0);
+        $finance['net'] = round($finance['total'] - $finance['paid'], 2);
+        $finance['discount'] = (float) ($old['finance']['discount'] ?? 0);
+        $finance['discount_rate'] = (float) ($old['finance']['discount_rate'] ?? 0);
+        $finance['acc_no'] = (int) ($finance['acc_no'] ?? TailoringPolicy::CUSTOMER_CONTROL_ACCOUNT);
+        $finance['acc_no1'] = (int) ($finance['acc_no1'] ?? TailoringPolicy::REVENUE_ACCOUNT);
+        $finance['acc_no2'] = isset($finance['cash_account'])
+            ? (int) $finance['cash_account']
+            : ($finance['acc_no2'] ?? null);
+        if ($finance['paid'] > 0 && empty($finance['acc_no2'])) {
+            throw new TailoringEditException('حساب العربون مطلوب / Deposit account is required');
+        }
+        $this->assertAccounts($finance);
+        $this->applyFinancialHeader($request, $finance, $old);
         DB::connection('oracle')->update(
-            'UPDATE ACCOUNTS.SALES_BILL SET BILLS_KINDS = :bill_kind WHERE BILL_NO = :bill_no AND YEAR = :year',
+            'UPDATE ACCOUNTS.SALES_BILL SET BILLS_KINDS = :bill_kind, AMOUNT_PAID = :paid, ACC_NO2 = :cash_account
+              WHERE BILL_NO = :bill_no AND YEAR = :year',
             [
                 'bill_kind' => $newKind,
+                'paid' => $finance['paid'],
+                'cash_account' => $finance['acc_no2'],
                 'bill_no' => (int) $old['identity']['bill_no'],
                 'year' => (int) $old['identity']['year'],
             ]
+        );
+        TailoringFinancialUpdate::apply(
+            $old,
+            $finance,
+            (string) ($request->input('header.details') ?? $old['header']['details']),
+            (string) $old['identity']['date'],
+            (int) $old['identity']['manual_bill_no'],
+            (int) ($old['header']['cust_no'] ?? 0),
+            (string) $old['header']['cust_name'],
+            true
         );
         $this->touchAudit($old, $request);
     }

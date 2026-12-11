@@ -53,6 +53,7 @@ final class TailoringPosting
      *
      * @param  array{date: string, manual_no: int, cust_no: int|null, cust_name: string, total: float,
      *               paid: float, party_account: int, credit_account: int, cash_account: int|null,
+     *               deposit_only?: bool,
      *               note: string}  $doc
      */
     public static function postBill(array $doc): int
@@ -80,13 +81,15 @@ final class TailoringPosting
         $pieces = max(1, (int) ($doc['pieces'] ?? 1));
         $texts = self::lineTexts($invoiceNo, $customerName, $pieces);
 
-        // 1) حساب العميل/العامل مديناً بالإجمالي — GIVING رقم العميل دائماً
-        // 1) The party ledger is debited with the total — GIVING is always the customer No.
-        self::insertLine($entryNo, (int) $doc['party_account'], $total, $giving, $invoiceNo, $texts['sale']);
+        if (! ($doc['deposit_only'] ?? false)) {
+            // 1) حساب العميل/العامل مديناً بالإجمالي — GIVING رقم العميل دائماً
+            // 1) The party ledger is debited with the total — GIVING is always the customer No.
+            self::insertLine($entryNo, (int) $doc['party_account'], $total, $giving, $invoiceNo, $texts['sale']);
 
-        // 2) مبيعات آجلة دائنة بالإجمالي — بصياغة القديم «فاتورة مبيعات رقم …»
-        // 2) Revenue credited with the total — the legacy wording «فاتورة مبيعات رقم …».
-        self::insertLine($entryNo, (int) $doc['credit_account'], -$total, $giving, $invoiceNo, $texts['revenue']);
+            // 2) مبيعات آجلة دائنة بالإجمالي — بصياغة القديم «فاتورة مبيعات رقم …»
+            // 2) Revenue credited with the total — the legacy wording «فاتورة مبيعات رقم …».
+            self::insertLine($entryNo, (int) $doc['credit_account'], -$total, $giving, $invoiceNo, $texts['revenue']);
+        }
 
         // 3 و 4) العربون: الصندوق مدين والعميل دائن به / the deposit: cash debit, party credit
         if ($paid > 0 && $doc['cash_account'] !== null) {
