@@ -65,20 +65,10 @@ final class TailoringFinancialUpdate
                 static fn (array $line): int => (int) CuttingViewReader::num($line, 'ACC_NO'),
                 $snapshot['journal']['lines'] ?? []
             );
-            DB::connection('oracle')->update(
-                'UPDATE ACCOUNTS.SALES_BILL SET ENTRY_NO = NULL WHERE BILL_NO = :bill_no AND YEAR = :year',
-                ['bill_no' => $billNo, 'year' => $year]
-            );
-            DB::connection('oracle')->delete(
-                'DELETE FROM ACCOUNTS.ENTRY_MAIN_PRIVILAGE WHERE ENTRY_NO = :entry_no',
-                ['entry_no' => $entryNo]
-            );
+            // يبقى رأس القيد مرتبطاً لأن SALES_BILL.ENTRY_NO إلزامي (NOT NULL)؛ تُحذف الأسطر فقط.
+            // Keep ENTRY_MAIN linked because SALES_BILL.ENTRY_NO is NOT NULL; delete sub-lines only.
             DB::connection('oracle')->delete(
                 'DELETE FROM ACCOUNTS.ENTRY_SUB WHERE ENTRY_NO = :entry_no',
-                ['entry_no' => $entryNo]
-            );
-            DB::connection('oracle')->delete(
-                'DELETE FROM ACCOUNTS.ENTRY_MAIN WHERE ENTRY_NO = :entry_no',
                 ['entry_no' => $entryNo]
             );
             self::rebalance($entryNo, $affectedAccounts);

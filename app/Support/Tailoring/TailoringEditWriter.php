@@ -97,6 +97,18 @@ final class TailoringEditWriter
                         (string) $prepared['customer']['cust_name']
                     );
                 }
+            } elseif ((int) $old['identity']['bill_kind'] !== 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+                // عند التحويل من عادية/معلقة إلى موقفة: تُحذف أطراف تقييد الفاتورة فقط وتبقى أطراف العربون ورأس القيد.
+                TailoringFinancialUpdate::apply(
+                    $old,
+                    $prepared['finance'],
+                    (string) ($prepared['header']['details'] ?? $old['header']['details']),
+                    (string) $prepared['date'],
+                    (int) $prepared['manual_no'],
+                    (int) $prepared['customer']['cust_no'],
+                    (string) $prepared['customer']['cust_name'],
+                    true
+                );
             }
             $this->touchAudit($old, $request);
 
@@ -183,6 +195,17 @@ final class TailoringEditWriter
                         (string) $old['header']['cust_name']
                     );
                 }
+            } elseif ((int) $old['identity']['bill_kind'] !== 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+                TailoringFinancialUpdate::apply(
+                    $old,
+                    $finance,
+                    (string) ($request->input('header.details') ?? $old['header']['details']),
+                    (string) $old['identity']['date'],
+                    (int) $old['identity']['manual_bill_no'],
+                    (int) $old['header']['cust_no'],
+                    (string) $old['header']['cust_name'],
+                    true
+                );
             }
             $this->touchAudit($old, $request);
 
@@ -333,8 +356,8 @@ final class TailoringEditWriter
         if ($oldKind === 3) {
             throw new TailoringEditException('الفاتورة ملغية بالفعل ولا يمكن إعادة تفعيلها / A cancelled invoice cannot be reactivated', 409, 'already_cancelled');
         }
-        if ($newKind === 3 && $oldKind !== 1) {
-            throw new TailoringEditException('يمكن إلغاء الفاتورة العادية فقط / Only an ordinary invoice can be cancelled', 409, 'invalid_cancel_state');
+        if ($newKind === 3 && ! in_array($oldKind, [1, 2, 4], true)) {
+            throw new TailoringEditException('لا يمكن إلغاء هذه الفاتورة / This invoice state cannot be cancelled', 409, 'invalid_cancel_state');
         }
         if (! in_array($newKind, [2, 3, 4], true)) {
             throw new TailoringEditException('فئة لا تتطلب هذا المسار / Unsupported no-posting kind', 422, 'invalid_bill_kind');
