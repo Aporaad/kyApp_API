@@ -75,8 +75,8 @@ final class TailoringEditWriter
             $this->applyHeader($prepared, $old, $request);
             $this->applySalesDetail($prepared, $old);
 
-            if ($newKind !== 2) {
-                if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
+            if ($newKind === 1) {
+                if ((int) ($old['identity']['entry_no'] ?? 0) <= 0) {
                     $this->postInvoiceJournal(
                         $old,
                         $prepared['finance'],
@@ -97,8 +97,8 @@ final class TailoringEditWriter
                         (string) $prepared['customer']['cust_name']
                     );
                 }
-            } elseif ((int) $old['identity']['bill_kind'] !== 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
-                // عند التحويل من عادية/معلقة إلى موقفة: تُحذف أطراف تقييد الفاتورة فقط وتبقى أطراف العربون ورأس القيد.
+            } elseif (in_array($newKind, [2, 4], true) && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+                // في الحالتين الموقفة (2) والمعلقة (4): لا تُقيَّد الفاتورة بل تُطبَّق أطراف العربون فقط.
                 TailoringFinancialUpdate::apply(
                     $old,
                     $prepared['finance'],
@@ -173,8 +173,8 @@ final class TailoringEditWriter
             $this->applyFinancialHeader($request, $finance, $old);
             $this->applySalesDetail(['finance' => $finance, 'pieces_count' => $this->pieceCount($billNo, $year), 'gross' => $gross], $old);
 
-            if ($newKind !== 2) {
-                if ((int) $old['identity']['bill_kind'] === 2 && (int) ($old['identity']['entry_no'] ?? 0) <= 0) {
+            if ($newKind === 1) {
+                if ((int) ($old['identity']['entry_no'] ?? 0) <= 0) {
                     $this->postInvoiceJournal(
                         $old,
                         $finance,
@@ -195,7 +195,7 @@ final class TailoringEditWriter
                         (string) $old['header']['cust_name']
                     );
                 }
-            } elseif ((int) $old['identity']['bill_kind'] !== 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+            } elseif (in_array($newKind, [2, 4], true) && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
                 TailoringFinancialUpdate::apply(
                     $old,
                     $finance,
