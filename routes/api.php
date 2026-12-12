@@ -48,6 +48,7 @@ use App\Http\Controllers\Tailoring\TailoringLookupController;
 use App\Http\Controllers\TailoringController;
 use App\Http\Controllers\UserAdminController;
 use App\Http\Controllers\WorkerController;
+use App\Http\Controllers\WorkerPricingController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -663,6 +664,26 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/workers/tailors/{id}/toggle', [WorkerController::class, 'toggleTailor'])
         ->middleware('permission:tailors.toggle')
         ->where('id', '[0-9]+');
+
+    // التسعيرات تُدار بصلاحيات منفصلة ولا تُمنح تلقائياً مع تعديل بيانات العامل.
+    // Pricing has separate grants; worker-profile update does not imply pricing access.
+    foreach (['cutters', 'tailors'] as $pricingType) {
+        $pricingModule = $pricingType;
+        Route::get("/workers/{$pricingType}/{id}/pricing", [WorkerPricingController::class, 'index'])
+            ->middleware("permission:{$pricingModule}.pricing_view")
+            ->where('id', '[0-9]+');
+        Route::get("/workers/{$pricingType}/pricing/model-types", [WorkerPricingController::class, 'modelTypes'])
+            ->middleware("permission:{$pricingModule}.pricing_view,{$pricingModule}.pricing_create,{$pricingModule}.pricing_update");
+        Route::post("/workers/{$pricingType}/{id}/pricing", [WorkerPricingController::class, 'store'])
+            ->middleware("permission:{$pricingModule}.pricing_create")
+            ->where('id', '[0-9]+');
+        Route::put("/workers/{$pricingType}/{id}/pricing/{seq}", [WorkerPricingController::class, 'update'])
+            ->middleware("permission:{$pricingModule}.pricing_update")
+            ->where(['id' => '[0-9]+', 'seq' => '[0-9]+']);
+        Route::delete("/workers/{$pricingType}/{id}/pricing/{seq}", [WorkerPricingController::class, 'destroy'])
+            ->middleware("permission:{$pricingModule}.pricing_delete")
+            ->where(['id' => '[0-9]+', 'seq' => '[0-9]+']);
+    }
 });
 
 // ============================================================

@@ -306,6 +306,10 @@ final class PermissionCatalog
                 // رؤية سجل فرد. / Group work report is its own grant: seeing the pooled
                 // archive is distinct from seeing one worker's individual work statement.
                 'group_work_report' => 'تقرير عمل مجموعة القصاصين',
+                'pricing_view' => 'عرض تسعيرات القصاصين',
+                'pricing_create' => 'إضافة تسعيرة قصاص',
+                'pricing_update' => 'تعديل تسعيرة قصاص',
+                'pricing_delete' => 'حذف تسعيرة قصاص',
             ],
         ],
         'tailors' => [
@@ -321,6 +325,10 @@ final class PermissionCatalog
                 'statement_financial' => 'كشف حساب مالي للخياط',
                 'statement_work' => 'كشف عمل للخياط',
                 'group_work_report' => 'تقرير عمل مجموعة الخياطين',
+                'pricing_view' => 'عرض تسعيرات الخياطين',
+                'pricing_create' => 'إضافة تسعيرة خياط',
+                'pricing_update' => 'تعديل تسعيرة خياط',
+                'pricing_delete' => 'حذف تسعيرة خياط',
             ],
         ],
         'accounts' => [

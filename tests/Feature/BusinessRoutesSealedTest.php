@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\WorkerPricingController;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Sanctum;
 
@@ -42,6 +44,33 @@ function sealedUngrantedUser(): User
 
     return $user;
 }
+
+test('worker-pricing routes remain authenticated and permission-guarded', function () {
+    $pricingRoutes = [];
+    foreach (Route::getRoutes() as $route) {
+        if (str_contains($route->uri(), '/pricing')) {
+            $pricingRoutes[] = $route;
+        }
+    }
+
+    expect($pricingRoutes)->toHaveCount(10);
+    foreach ($pricingRoutes as $route) {
+        $middleware = $route->gatherMiddleware();
+        expect($middleware)->toContain('auth:sanctum');
+        expect((bool) array_filter($middleware, static fn (string $item): bool => str_starts_with($item, 'permission:')))->toBeTrue();
+    }
+});
+
+test('worker-pricing controller dispatches fixed cutter route without a missing type argument', function () {
+    $request = Request::create('/api/workers/cutters/1/pricing', 'GET');
+    $route = Route::getRoutes()->match($request);
+    $request->setRouteResolver(static fn () => $route);
+    $controller = new WorkerPricingController;
+    $method = new ReflectionMethod($controller, 'workerTypeFromRoute');
+
+    expect($method->invoke($controller, $request))->toBe('cutters')
+        ->and((new ReflectionMethod($controller, 'index'))->getNumberOfParameters())->toBe(2);
+});
 
 test('no business route is public any more', function () {
     // القائمة صارت عقداً: ما عدا الدخولَين وفحص الاتصال ونقطتَي تهيئة التطبيق العامتين (قراءة
