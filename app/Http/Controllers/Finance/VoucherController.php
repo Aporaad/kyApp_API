@@ -7,6 +7,7 @@ use App\Support\Finance\ArabicTafkeet;
 use App\Support\Finance\EntryAudit;
 use App\Support\Finance\EntryLedger;
 use App\Support\Finance\FinancePolicy;
+use App\Support\SessionPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -106,6 +107,9 @@ class VoucherController extends FinanceBaseController
     /** إنشاء سند بقيده في معاملة واحدة / create a voucher and its entry in one transaction */
     public function store(Request $request): JsonResponse
     {
+        if ($this->isWorkerWithdrawal($request)) {
+            $request->merge(['source' => 'cash']);
+        }
         $direction = $this->direction($request);
         $source = (string) $request->input('source');
 
@@ -446,6 +450,14 @@ class VoucherController extends FinanceBaseController
             $where[] = "{$t}.ENTRY_NO IN (SELECT ENTRY_NO FROM MULTI)";
         }
 
+        if ($this->isWorkerWithdrawal($request)) {
+            $where[] = "{$t}.ACC_NO IN (
+                SELECT ACC_NO FROM ACCOUNTS.TAILOR_EMPLOYEES WHERE ACC_NO IS NOT NULL
+                UNION SELECT ACC_NO FROM ACCOUNTS.CUTTER WHERE ACC_NO IS NOT NULL
+                UNION SELECT ACC_NO FROM ACCOUNTS.TAILOR WHERE ACC_NO IS NOT NULL
+            )";
+        }
+
         return "SELECT '{$source}' AS SRC, {$no} AS V_NO, {$t}.YEAR AS V_YEAR, {$date} AS V_DATE,
                        TO_CHAR({$date},'YYYY-MM-DD') AS V_DATE_ISO, {$t}.ACC_NO, {$t}.ACC_NAME, {$t}.AMOUNT,
                        {$t}.DETAILES, {$t}.ENTRY_NO, {$t}.CUR_NO, {$t}.CUST_NO, {$t}.CREATED_BY_NAME, {$extra}
@@ -533,6 +545,14 @@ class VoucherController extends FinanceBaseController
      */
     private function payload(Request $request, string $direction, string $source): array|JsonResponse
     {
+        $worker = $this->isWorkerWithdrawal($request);
+        if ($worker) {
+            $request->merge([
+                'source' => 'cash',
+                'date' => app(SessionPolicy::class)->dbNow()->format('Y-m-d'),
+            ]);
+            $source = 'cash';
+        }
         $def = FinancePolicy::voucher($direction, $source);
         $bank = $source === 'bank';
 
@@ -543,7 +563,7 @@ class VoucherController extends FinanceBaseController
             'manual_no' => 'nullable|integer|min:1',
             'tel_no' => 'nullable|digits_between:1,9',
             'seq_price' => 'nullable|integer|min:1',
-            'lines' => 'required|array|min:1|max:'.(FinancePolicy::MAX_LINES - 1),
+            'lines' => 'required|array|min:1|max:'.($worker ? 1 : FinancePolicy::MAX_LINES - 1),
             'lines.*.acc_no' => 'required|integer|min:1',
             'lines.*.amount' => 'required|numeric|gt:0',
             'lines.*.sub_details' => 'nullable|string|max:200',
@@ -566,6 +586,22 @@ class VoucherController extends FinanceBaseController
         $data = $validator->validated();
         $boxAcc = (int) $data['box_acc_no'];
 
+        if ($worker) {
+            $userBox = $request->user()?->getAttribute('CASH_ACC_NO')
+                ?? $request->user()?->getAttribute('cash_acc_no');
+            $userBox = (int) $userBox;
+            if ($userBox < 1) {
+                return $this->fail('لا يوجد صندوق افتراضي للمستخدم / The user has no default cash box', 422, ['box_acc_no' => 'missing']);
+            }
+            if ($boxAcc !== $userBox && ! $this->can($request, 'tailoring.cash_boxes_view')) {
+                return $this->forbidden('اختيار صناديق النقدية');
+            }
+            if (! $this->can($request, 'tailoring.cash_boxes_view')) {
+                $boxAcc = $userBox;
+                $data['box_acc_no'] = $boxAcc;
+            }
+        }
+
         if (FinancePolicy::boxKind($boxAcc) !== $source) {
             return $this->fail($bank ? 'اختر حساب بنك (122…) / Pick a bank account' : 'اختر صندوقاً نقدياً (121…) / Pick a cash box', 422, ['box_acc_no' => 'kind']);
         }
@@ -583,6 +619,9 @@ class VoucherController extends FinanceBaseController
         }
 
         $headAcc = (int) $lines[0]['acc_no'];
+        if ($worker && ! $this->isWorkerAccount($headAcc)) {
+            return $this->fail('يجب اختيار حساب من حسابات العاملين / The counter account must belong to a worker', 422, ['lines.0.acc_no' => 'worker_account']);
+        }
         if (strlen((string) $headAcc) > $def['acc_digits']) {
             return $this->fail("رقم الحساب {$headAcc} أطول من سعة هذا النوع من السندات / The account number exceeds this voucher's column", 422, ['lines.0.acc_no' => 'digits']);
         }
@@ -784,6 +823,23 @@ class VoucherController extends FinanceBaseController
     private function direction(Request $request): string
     {
         return (string) $request->route('direction') === 'payment' ? 'payment' : 'receipt';
+    }
+
+    private function isWorkerWithdrawal(Request $request): bool
+    {
+        return (bool) $request->route('worker_withdrawal');
+    }
+
+    private function isWorkerAccount(int $accNo): bool
+    {
+        return DB::connection('oracle')->selectOne(
+            'SELECT ACC_NO FROM (
+                SELECT ACC_NO FROM ACCOUNTS.TAILOR_EMPLOYEES
+                UNION SELECT ACC_NO FROM ACCOUNTS.CUTTER
+                UNION SELECT ACC_NO FROM ACCOUNTS.TAILOR
+             ) WHERE ACC_NO = :acc_no',
+            ['acc_no' => $accNo]
+        ) !== null;
     }
 
     /** وحدة الصلاحيات للاتجاه / the permission module of the direction */

@@ -41,9 +41,11 @@ class FinanceReferenceController extends FinanceBaseController
                     'acc_name' => $this->str($r, 'ACC_NAME'),
                     'kind' => FinancePolicy::boxKind($accNo),
                     'cur_no' => FinancePolicy::currencyOf($accNo),
+                    'cur_name' => EntryLedger::currencyNames()[FinancePolicy::currencyOf($accNo)] ?? null,
+                    'balance' => round((float) ($this->num($r, 'BALANCE') ?? 0), 2),
                 ];
             }, DB::connection('oracle')->select(
-                'SELECT ACC_NO, ACC_NAME FROM ACCOUNTS.CHART_ACC
+                'SELECT ACC_NO, ACC_NAME, BALANCE FROM ACCOUNTS.CHART_ACC
                   WHERE ACC_NO BETWEEN :lo AND :hi AND NVL(STOPPING_ACC, 0) <> 1
                   ORDER BY ACC_NO',
                 ['lo' => FinancePolicy::CASH_RANGE[0], 'hi' => FinancePolicy::BANK_RANGE[1]]
@@ -171,6 +173,58 @@ class FinanceReferenceController extends FinanceBaseController
             return $this->ok('تم جلب العملاء / Customers retrieved', $items);
         } catch (\Throwable $e) {
             return $this->errorResponse('خطأ في جلب العملاء / Failed to retrieve customers', $e);
+        }
+    }
+
+    /** حسابات جاري العاملين الثلاثة مع الرصيد الحالي / worker current-account lookup */
+    public function workerAccounts(): JsonResponse
+    {
+        try {
+            $rows = DB::connection('oracle')->select(
+                "SELECT 'employee' AS WORKER_TYPE, w.EMP_NO AS WORKER_ID,
+                        w.EMP_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
+                        c.BALANCE
+                   FROM ACCOUNTS.TAILOR_EMPLOYEES w
+                   JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
+                  WHERE w.ACC_NO IS NOT NULL
+                 UNION ALL
+                 SELECT 'cutter' AS WORKER_TYPE, w.CUTTER_NO AS WORKER_ID,
+                        w.CUTTER_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
+                        c.BALANCE
+                   FROM ACCOUNTS.CUTTER w
+                   JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
+                  WHERE w.ACC_NO IS NOT NULL
+                 UNION ALL
+                 SELECT 'tailor' AS WORKER_TYPE, w.TAILOR_NO AS WORKER_ID,
+                        w.TAILOR_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
+                        c.BALANCE
+                   FROM ACCOUNTS.TAILOR w
+                   JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
+                  WHERE w.ACC_NO IS NOT NULL
+                 ORDER BY WORKER_NAME, ACC_NO"
+            );
+
+            $names = EntryLedger::currencyNames();
+            $items = array_map(function ($row) use ($names): array {
+                $r = (array) $row;
+                $accNo = (int) ($this->int($r, 'ACC_NO') ?? 0);
+                $curNo = FinancePolicy::currencyOf($accNo);
+
+                return [
+                    'worker_type' => $this->str($r, 'WORKER_TYPE'),
+                    'worker_id' => $this->int($r, 'WORKER_ID'),
+                    'worker_name' => $this->str($r, 'WORKER_NAME'),
+                    'acc_no' => $accNo,
+                    'acc_name' => $this->str($r, 'ACC_NAME'),
+                    'balance' => round((float) ($this->num($r, 'BALANCE') ?? 0), 2),
+                    'cur_no' => $curNo,
+                    'cur_name' => $names[$curNo] ?? null,
+                ];
+            }, $rows);
+
+            return $this->ok('تم جلب حسابات العاملين / Worker accounts retrieved', $items);
+        } catch (\Throwable $e) {
+            return $this->errorResponse('خطأ في جلب حسابات العاملين / Failed to retrieve worker accounts', $e);
         }
     }
 
