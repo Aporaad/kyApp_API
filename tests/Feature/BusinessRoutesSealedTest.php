@@ -103,6 +103,7 @@ test('no business route is public any more', function () {
         'api/auth/biometric/login',
         'api/auth/login',
         'api/hello',
+        'api/notifications/ingest',
         'api/support/inquiries',
     ];
 
@@ -135,6 +136,9 @@ test('every sealed business route also carries a permission guard', function () 
             'api/user',
             'api/auth/biometric/register',
             'api/auth/biometric/revoke',
+            'api/auth/device/register',
+            'api/auth/device/unregister',
+            'api/notifications/{id}/ack',
         ];
 
         if (in_array($uri, $selfService, true)) {
@@ -193,6 +197,8 @@ test('sealed business verbs refuse an unauthenticated caller', function () {
         ['get', '/api/purchases/reports'],
         ['get', '/api/purchases/suppliers/1/statement'],
         ['get', '/api/selectFromTable?table_name=CURRENCY&limit=1'],
+        ['get', '/api/notifications/inbox'],
+        ['post', '/api/auth/device/register'],
     ];
 
     foreach ($samples as [$verb, $path]) {
@@ -251,6 +257,7 @@ test('an ungranted caller is refused per module with the named permission', func
         ['post', '/api/purchases/returns', 'purchases.returns_create'],
         ['get', '/api/purchases/suppliers/1/statement', 'purchases.suppliers_statement'],
         ['get', '/api/selectFromTable?table_name=CURRENCY&limit=1', 'system.*'],
+        ['get', '/api/notifications/inbox', 'notifications.view'],
     ];
 
     foreach ($cases as [$verb, $path, $code]) {

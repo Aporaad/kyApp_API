@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\UserDevice;
 use App\Support\ActivityLogger;
 use App\Support\ArabicEncoding;
 use App\Support\PermissionResolver;
@@ -266,20 +267,21 @@ class AuthController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        // التحقق من عدم استخدام نفس device_token من قِبل مستخدم آخر (جهاز واحد لكل مستخدم)
-        // Reject a device token already bound to another account: one device per user.
+        // الجهاز مصدره APP_USER_DEVICES الآن — تسجيل بأجهزة متعددة للمستخدم الواحد (Q3)
+        // Device state lives in APP_USER_DEVICES now — several devices per user (Q3).
         $deviceToken = (string) $request->input('device_token');
-
-        $existingUser = User::query()
-            ->whereRaw('DEVICE_TOKEN = ?', [$deviceToken])
+        $conflict = UserDevice::query()
+            ->where('DEVICE_TOKEN', $deviceToken)
             ->where('USER_ID', '!=', $this->idOf($user))
+            ->where('IS_ACTIVATED', 1)
+            ->where('BIOMETRIC_ENABLED', 1)
             ->first();
 
-        // ربط معطَّل (إلغاء فشل على جهاز فقد الشبكة) لا يحجز الجهاز إلى الأبد. الربط النشط
-        // وحده يرفض بـ 409؛ أمّا المعطَّل فيُحرَّر ثم يُمنح للمستخدم الحالي.
-        // A disabled binding (a revoke that failed on an offline device) must not hold the
-        // device forever. Only an active binding refuses with 409; a disabled one is released.
-        if ($existingUser && (int) $existingUser->getAttribute('BIOMETRIC_ENABLED') === 1) {
+        // ربط معطّل (إلغاء فشل على جهاز فقد الشبكة) لا يحجز الجهاز إلى الأبد؛
+        // الربط النشط وحده يرفض بـ 409؛ الربط المعطّل غير مضر (تسجيل الدخول يشترط IS_ACTIVATED=1).
+        // Only an ACTIVE binding refuses with 409; a disabled one is harmless because
+        // biometric sign-in requires IS_ACTIVATED = 1.
+        if ($conflict) {
             $this->activity->failed('biometric_enroll', [
                 'user_id' => $this->idOf($user),
                 'module_code' => 'system',
@@ -292,16 +294,6 @@ class AuthController extends Controller
             ], 409);
         }
 
-        if ($existingUser) {
-            User::where('USER_ID', $this->idOf($existingUser))
-                ->update([
-                    'DEVICE_TOKEN' => null,
-                    'DEVICE_NAME' => null,
-                    'PLATFORM' => null,
-                    'BIOMETRIC_ENABLED' => 0,
-                ]);
-        }
-
         // اسم الجهاز قد يحمل عربية (اسم الآيفون مثلاً)، فيُكتب بالمسار الوحيد الصحيح لأوراكل
         // A device name can carry Arabic (an iPhone's name), so it goes through the one
         // correct Oracle write path instead of landing as replacement characters.
@@ -311,16 +303,24 @@ class AuthController extends Controller
             $deviceName = 'Unknown Device';
         }
 
-        // حفظ بيانات البصمة في APP_USERS
-        // Persist the biometric enrollment on APP_USERS
-        User::where('USER_ID', $this->idOf($user))
-            ->update([
+        // حفظ بيانات البصمة في APP_USER_DEVICES (upsert على USER_ID + DEVICE_TOKEN)
+        // Persist the enrollment on APP_USER_DEVICES (upsert on USER_ID + DEVICE_TOKEN).
+        // التعطيل الناعم (Q2): أعمدة APP_USERS القديمة لم تكتب بعد اليوم.
+        // Soft-disable (Q2): the legacy APP_USERS columns receive no writes from today.
+        UserDevice::updateOrCreate(
+            [
+                'USER_ID' => $this->idOf($user),
                 'DEVICE_TOKEN' => $deviceToken,
+            ],
+            [
                 'DEVICE_NAME' => $deviceName,
                 'PLATFORM' => $request->input('platform'),
+                'IS_ACTIVATED' => 1,
                 'BIOMETRIC_ENABLED' => 1,
                 'BIOMETRIC_REGISTERED_AT' => now(),
-            ]);
+                'LAST_SEEN_AT' => now(),
+            ]
+        );
 
         $this->activity->success('biometric_enroll', [
             'user_id' => $this->idOf($user),
@@ -375,13 +375,18 @@ class AuthController extends Controller
         $userId = (int) $request->input('user_id');
         $deviceToken = (string) $request->input('device_token');
 
-        // مطابقة USER_ID مع device_token معاً: البصمة لا تعمل إلا على الجهاز المسجَّل لصاحبها
-        // USER_ID and DEVICE_TOKEN must match together: a fingerprint only works on its own device.
-        $user = User::query()
+        // مطابقة USER_ID مع توكن الجهاز معاً على APP_USER_DEVICES: البصمة لا تعمل
+        // إلا على جهاز مسجَّل ومفعّل لصاحبها (أجهزة متعددة مسموحة — Q3).
+        // USER_ID and the device token must match together on APP_USER_DEVICES: a
+        // fingerprint works only on its own active enrollment (multi-device, Q3).
+        $device = UserDevice::query()
             ->where('USER_ID', $userId)
-            ->whereRaw('DEVICE_TOKEN = ?', [$deviceToken])
+            ->where('DEVICE_TOKEN', $deviceToken)
             ->where('BIOMETRIC_ENABLED', 1)
+            ->where('IS_ACTIVATED', 1)
             ->first();
+
+        $user = $device ? User::query()->where('USER_ID', $userId)->first() : null;
 
         if (! $user) {
             $this->activity->failed('biometric_login', [
@@ -413,7 +418,12 @@ class AuthController extends Controller
 
         // تحديث تاريخ آخر استخدام للبصمة
         // Stamp the last fingerprint use
-        User::where('USER_ID', $userId)->update(['BIOMETRIC_LAST_USED' => now()]);
+        // ختم آخر استخدام للبصمة على صف الجهاز (لا على APP_USERS — تعطيل ناعم Q2)
+        // Stamp last fingerprint use on the device row (legacy columns untouched — Q2).
+        UserDevice::where('DEVICE_ID', $device->device_id)->update([
+            'BIOMETRIC_LAST_USED' => now(),
+            'LAST_SEEN_AT' => now(),
+        ]);
 
         // إصدار توكن جديد بنفس سياسة الجلسة المتبعة في الدخول بكلمة المرور
         // Issue the token under the same session policy as password login
@@ -445,14 +455,26 @@ class AuthController extends Controller
         /** @var User $user */
         $user = $request->user();
 
-        User::where('USER_ID', $this->idOf($user))
-            ->update([
-                'DEVICE_TOKEN' => null,
-                'DEVICE_NAME' => null,
-                'PLATFORM' => null,
+        // إلغاء تسجيل البصمة للجهاز الحالي فقط (أجهزة متعددة — Q3): التوكن يُرسل
+        // من العميل، وإلا أُلغي آخر جهاز نشط للمستخدم.
+        // Revoke the current device only (multi-device, Q3): the client sends its
+        // token; without one, the user's most recently seen device is revoked.
+        $deviceToken = (string) $request->input('device_token', '');
+        $deviceQuery = UserDevice::query()
+            ->where('USER_ID', $this->idOf($user))
+            ->where('BIOMETRIC_ENABLED', 1);
+
+        $device = $deviceToken !== ''
+            ? $deviceQuery->where('DEVICE_TOKEN', $deviceToken)->first()
+            : $deviceQuery->orderByRaw('LAST_SEEN_AT DESC NULLS LAST')->first();
+
+        if ($device) {
+            UserDevice::where('DEVICE_ID', $device->device_id)->update([
+                'IS_ACTIVATED' => 0,
                 'BIOMETRIC_ENABLED' => 0,
                 'BIOMETRIC_REGISTERED_AT' => null,
             ]);
+        }
 
         $this->activity->success('biometric_revoke', [
             'user_id' => $this->idOf($user),

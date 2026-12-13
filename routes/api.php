@@ -13,6 +13,9 @@ use App\Http\Controllers\Finance\TempEntryController;
 use App\Http\Controllers\Finance\VoucherController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\MyStatementController;
+use App\Http\Controllers\Notification\NotificationDeviceController;
+use App\Http\Controllers\Notification\NotificationInboxController;
+use App\Http\Controllers\Notification\NotificationIngestController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\Production\ApprovalController;
 use App\Http\Controllers\Production\CutDeliveryController;
@@ -87,6 +90,10 @@ Route::post('/app-config/verify-api-password', [AppConfigController::class, 'ver
 Route::post('/support/inquiries', [SupportInquiryController::class, 'store'])
     ->middleware('throttle:5,1');
 
+// استقبال دفعات Oracle محمي برمز قناة مستقل؛ لا يُفتح كمسار عام مجهول.
+// Oracle ingest is protected by its dedicated channel token, never by anonymous access.
+Route::post('/notifications/ingest', [NotificationIngestController::class, 'ingest']);
+
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/me', [AuthController::class, 'me']);
@@ -97,6 +104,15 @@ Route::middleware('auth:sanctum')->group(function () {
     // مسارات البصمة المحمية بالتوكن
     Route::post('/auth/biometric/register', [AuthController::class, 'registerBiometric']);
     Route::delete('/auth/biometric/revoke', [AuthController::class, 'revokeBiometric']);
+
+    Route::post('/auth/device/register', [NotificationDeviceController::class, 'register']);
+    Route::post('/auth/device/unregister', [NotificationDeviceController::class, 'unregister']);
+    Route::post('/auth/device/notifications', [NotificationDeviceController::class, 'settings'])
+        ->middleware('permission:notifications.update');
+    Route::get('/notifications/inbox', [NotificationInboxController::class, 'index'])
+        ->middleware('permission:notifications.view');
+    Route::post('/notifications/{id}/ack', [NotificationInboxController::class, 'acknowledge'])
+        ->where('id', '[0-9]+');
 });
 
 // ============================================================

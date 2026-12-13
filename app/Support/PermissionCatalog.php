@@ -608,6 +608,11 @@ final class PermissionCatalog
             ],
             'extra' => [],
         ],
+        'notifications' => [
+            'name_ar' => 'الإشعارات',
+            'core' => ['view' => 'عرض الإشعارات'],
+            'extra' => ['update' => 'تعديل إعدادات الإشعارات'],
+        ],
         // الكشوفات الشخصية: كشف مالي وكشف عمل خاصان بالموظف الحالي دون اختيار حساب
         // Personal statements: financial and work statements scoped to the logged-in employee only.
         'my_statement' => [
