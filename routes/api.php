@@ -29,6 +29,7 @@ use App\Http\Controllers\Sales\SalesInvoiceController;
 use App\Http\Controllers\Sales\SalesReportController;
 use App\Http\Controllers\Sales\SalesReturnController;
 use App\Http\Controllers\Services\JobController;
+use App\Http\Controllers\Services\NotificationAdminController;
 use App\Http\Controllers\Services\ProviderController;
 use App\Http\Controllers\Services\ServiceConfigController;
 use App\Http\Controllers\Services\SmsController;
@@ -968,6 +969,46 @@ Route::middleware('auth:sanctum')->group(function () {
         ->where('id', '[0-9]+');
 
     // إعدادات الخدمات / service config (CORP + SERVICES)
+
+    // إدارة الإشعارات / Notifications admin (APP_NOTIFICATIONS_QUEUE + ARCHIVE + CONFIG)
+    Route::get('/services/notifications/config', [NotificationAdminController::class, 'getConfig'])
+        ->middleware('permission:notifications.settings_manage');
+    Route::put('/services/notifications/config', [NotificationAdminController::class, 'updateConfig'])
+        ->middleware('permission:notifications.settings_manage');
+    Route::post('/services/notifications/config/test', [NotificationAdminController::class, 'testConnection'])
+        ->middleware('permission:notifications.settings_manage');
+
+    Route::get('/services/notifications', [NotificationAdminController::class, 'index'])
+        ->middleware('permission:notifications.view');
+    Route::post('/services/notifications', [NotificationAdminController::class, 'store'])
+        ->middleware('permission:notifications.create');
+    Route::post('/services/notifications/bulk/resend', [NotificationAdminController::class, 'bulkResend'])
+        ->middleware('permission:notifications.toggle');
+    Route::post('/services/notifications/bulk/pause', [NotificationAdminController::class, 'bulkPause'])
+        ->middleware('permission:notifications.toggle');
+    Route::post('/services/notifications/bulk/delete', [NotificationAdminController::class, 'bulkDelete'])
+        ->middleware('permission:notifications.delete');
+    Route::get('/services/notifications/{id}', [NotificationAdminController::class, 'show'])
+        ->middleware('permission:notifications.view')
+        ->whereNumber('id');
+    Route::put('/services/notifications/{id}', [NotificationAdminController::class, 'update'])
+        ->middleware('permission:notifications.update')
+        ->whereNumber('id');
+    Route::delete('/services/notifications/{id}', [NotificationAdminController::class, 'destroy'])
+        ->middleware('permission:notifications.delete')
+        ->whereNumber('id');
+    Route::post('/services/notifications/{id}/resend', [NotificationAdminController::class, 'resend'])
+        ->middleware('permission:notifications.toggle')
+        ->whereNumber('id');
+    Route::post('/services/notifications/{id}/pause', [NotificationAdminController::class, 'pause'])
+        ->middleware('permission:notifications.toggle')
+        ->whereNumber('id');
+    Route::post('/services/notifications/{id}/resume', [NotificationAdminController::class, 'resume'])
+        ->middleware('permission:notifications.toggle')
+        ->whereNumber('id');
+    Route::post('/services/notifications/{id}/send-now', [NotificationAdminController::class, 'sendNow'])
+        ->middleware('permission:notifications.toggle')
+        ->whereNumber('id');
     Route::get('/service-config', [ServiceConfigController::class, 'show'])
         ->middleware('permission:services.view');
     Route::put('/service-config/corp', [ServiceConfigController::class, 'updateCorp'])
