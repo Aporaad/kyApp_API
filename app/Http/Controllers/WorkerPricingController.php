@@ -84,7 +84,7 @@ class WorkerPricingController extends Controller
                 ['group_no' => 3]
             );
             $groups = DB::connection('oracle')->select(
-                'SELECT GROUP_NO, GROUP_NAME FROM ACCOUNTS.GROUP1 WHERE GROUP_NO IN (:group_five, :group_six) ORDER BY GROUP_NO',
+                'SELECT GROUP_ID AS GROUP_NO,ACC_GROUP_NAME AS GROUP_NAME FROM ACCOUNTS.ACC_SUB_GROUP WHERE GROUP_ID IN (:group_five, :group_six) ORDER BY GROUP_ID',
                 ['group_five' => 5, 'group_six' => 6]
             );
 
@@ -280,7 +280,7 @@ class WorkerPricingController extends Controller
             'module_code' => $this->workerTypeFromRoute($request),
             'entity_type' => 'worker_pricing',
             'entity_id' => $seq,
-            'description_ar' => "$verb {$cfg['label']} رقم $id، تسلسل $seq",
+            'description_ar' => "$verb {$cfg['label']} رقم {$id}، تسلسل {$seq}",
         ], $request);
     }
 
