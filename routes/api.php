@@ -153,6 +153,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/users/cash-accounts', [UserAdminController::class, 'cashAccounts'])
         ->middleware('permission:users.view,users.create,users.update');
 
+    // حسابات العهد من `BANK_BOX` — نفس سطح إدارة المستخدمين، بلا صلاحية محاسبية إضافية.
+    // Custody accounts from `BANK_BOX` — the user-admin surface needs no accounting grant.
+    Route::get('/users/custody-accounts', [UserAdminController::class, 'custodyAccounts'])
+        ->middleware('permission:users.view');
+
     // سجل النشاط العام وخيارات الفلترة: مساران ثابتان، يُسجَّلان قبل `/users/{userId}`
     // General audit trail and its filter options. Literal segments, registered ahead of /users/{id}.
     Route::get('/activity', [UserAdminController::class, 'activity'])

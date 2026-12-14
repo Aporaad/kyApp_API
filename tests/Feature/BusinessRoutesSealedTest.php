@@ -198,6 +198,7 @@ test('sealed business verbs refuse an unauthenticated caller', function () {
         ['get', '/api/purchases/suppliers/1/statement'],
         ['get', '/api/selectFromTable?table_name=CURRENCY&limit=1'],
         ['get', '/api/notifications/inbox'],
+        ['get', '/api/users/custody-accounts'],
         ['post', '/api/auth/device/register'],
     ];
 
@@ -258,6 +259,7 @@ test('an ungranted caller is refused per module with the named permission', func
         ['get', '/api/purchases/suppliers/1/statement', 'purchases.suppliers_statement'],
         ['get', '/api/selectFromTable?table_name=CURRENCY&limit=1', 'system.*'],
         ['get', '/api/notifications/inbox', 'notifications.view'],
+        ['get', '/api/users/custody-accounts', 'users.view'],
     ];
 
     foreach ($cases as [$verb, $path, $code]) {

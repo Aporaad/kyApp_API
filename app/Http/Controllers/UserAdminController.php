@@ -185,6 +185,39 @@ class UserAdminController extends Controller
     }
 
     /**
+     * حسابات العهد الموجودة في جدول الإرث `BANK_BOX` — قراءة فقط.
+     * Custody accounts from the legacy `BANK_BOX` table — read-only.
+     */
+    public function custodyAccounts(): JsonResponse
+    {
+        try {
+            $rows = DB::connection('oracle')->select(
+                'SELECT B_ID AS BOX_NO, B_NAME AS BOX_NAME, ACC_ID
+                   FROM ACCOUNTS.BANK_BOX
+                  ORDER BY B_NAME, B_ID'
+            );
+            $items = array_map(fn ($row): array => [
+                'box_no' => $this->intOf((array) $row, 'BOX_NO'),
+                'box_name' => $this->stringOf((array) $row, 'BOX_NAME'),
+                'acc_id' => $this->intOrNull($this->stringOf((array) $row, 'ACC_ID')),
+            ], $rows);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'تم جلب حسابات العهد / Custody accounts retrieved',
+                'data' => ArabicEncoding::cleanData($items),
+                'meta' => [
+                    'total' => count($items),
+                    'page' => 1,
+                    'limit' => count($items),
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return $this->errorResponse('خطأ في جلب حسابات العهد / Failed to retrieve custody accounts', $e);
+        }
+    }
+
+    /**
      * بيانات مستخدم واحد مع منحَه وآخر نشاط له
      * A single user with its grants and latest activity
      */
@@ -208,6 +241,7 @@ class UserAdminController extends Controller
             $data['granted_codes'] = $granted['codes'];
             $data['granted_ids'] = $granted['ids'];
             $data['last_activity_on'] = $this->stringOf((array) $latest, 'LAST_ACTIVITY');
+            $data['custody_box_nos'] = $this->custodyBoxNos($userId);
 
             return response()->json([
                 'success' => true,
@@ -241,6 +275,8 @@ class UserAdminController extends Controller
             'acc_no' => ['nullable', 'integer', 'min:0'],
             'permissions' => ['nullable', 'array'],
             'permissions.*' => ['string', 'max:60'],
+            'custody_box_nos' => ['array', 'max:100'],
+            'custody_box_nos.*' => ['integer', 'min:0'],
         ], [
             'user_name_en.required' => 'اسم المستخدم الإنجليزي مطلوب / Username is required.',
             'user_name_en.max' => 'اسم المستخدم أطول من 50 محرفاً / Username is too long.',
@@ -258,6 +294,12 @@ class UserAdminController extends Controller
         }
 
         $input = $request->all();
+        [$custodyBoxNos, $custodyInvalid] = $this->prepareCustodyBoxNos($input);
+
+        if ($custodyInvalid !== null) {
+            return $custodyInvalid;
+        }
+
         $username = $this->normalizeUsername((string) $input['user_name_en']);
 
         // الاسم معرّف الدخول: تفرّد بحالة غير حساسة (UPPER) كما يفعل تسجيل الدخول
@@ -287,7 +329,7 @@ class UserAdminController extends Controller
         try {
             $userId = $this->nextUserId();
 
-            DB::connection('oracle')->transaction(function () use ($userId, $username, $input, $actor, $grantIds): void {
+            DB::connection('oracle')->transaction(function () use ($userId, $username, $input, $actor, $grantIds, $custodyBoxNos): void {
                 DB::connection('oracle')->insert(
                     'INSERT INTO ACCOUNTS.APP_USERS
                         (USER_ID, USER_NAME, USER_NAME_EN, USER_NAME_AR, USER_PASSWORD, IS_ACTIVATED,
@@ -327,6 +369,10 @@ class UserAdminController extends Controller
                         ['user_id' => $userId, 'permission_id' => $permissionId, 'granted_by' => $actor ? $this->idOf($actor) : null]
                     );
                 }
+
+                if ($custodyBoxNos !== null) {
+                    $this->syncCustodyBoxNos($userId, $custodyBoxNos);
+                }
             });
 
             $this->activity->success('users.create', [
@@ -335,7 +381,7 @@ class UserAdminController extends Controller
                 'module_code' => 'users',
                 'entity_type' => 'APP_USERS',
                 'entity_id' => $userId,
-                'description_ar' => 'إنشاء مستخدم «'.$username.'» مع '.count($grantIds).' صلاحية',
+                'description_ar' => 'إنشاء مستخدم «'.$username.'» مع '.count($grantIds).' صلاحية و'.count($custodyBoxNos ?? []).' عهدة',
             ], $request);
 
             $row = $this->findUser($userId);
@@ -401,6 +447,8 @@ class UserAdminController extends Controller
             'acc_no' => ['nullable', 'integer', 'min:0'],
             'permissions' => ['nullable', 'array'],
             'permissions.*' => ['string', 'max:60'],
+            'custody_box_nos' => ['array', 'max:100'],
+            'custody_box_nos.*' => ['integer', 'min:0'],
         ], [
             'user_password.min' => "كلمة المرور أقصر من {$minLength} محارف / Password is too short.",
             'user_type.in' => 'نوع المستخدم يجب أن يكون 1 (موظف) أو 2 (عميل) / User type must be 1 or 2.',
@@ -412,6 +460,12 @@ class UserAdminController extends Controller
                 'message' => 'بيانات غير مكتملة / Validation error',
                 'errors' => $validator->errors(),
             ], 422);
+        }
+
+        [$custodyBoxNos, $custodyInvalid] = $this->prepareCustodyBoxNos($input, $userId);
+
+        if ($custodyInvalid !== null) {
+            return $custodyInvalid;
         }
 
         $username = array_key_exists('user_name_en', $input)
@@ -481,8 +535,9 @@ class UserAdminController extends Controller
         }
 
         $grantsChanged = $grantIds !== null;
+        $custodyChanged = $custodyBoxNos !== null;
 
-        if ($sets === [] && ! $grantsChanged) {
+        if ($sets === [] && ! $grantsChanged && ! $custodyChanged) {
             return response()->json([
                 'success' => false,
                 'message' => 'لم يُرسل أي تعديل / Nothing to update.',
@@ -490,7 +545,7 @@ class UserAdminController extends Controller
         }
 
         try {
-            DB::connection('oracle')->transaction(function () use ($userId, $sets, $bindings, $grantsChanged, $grantIds, $actor): void {
+            DB::connection('oracle')->transaction(function () use ($userId, $sets, $bindings, $grantsChanged, $grantIds, $custodyChanged, $custodyBoxNos, $actor): void {
                 if ($sets !== []) {
                     DB::connection('oracle')->update(
                         'UPDATE ACCOUNTS.APP_USERS
@@ -504,6 +559,10 @@ class UserAdminController extends Controller
 
                 if ($grantsChanged) {
                     $this->grants->replace($userId, $grantIds, $actor ? $this->idOf($actor) : null);
+                }
+
+                if ($custodyChanged) {
+                    $this->syncCustodyBoxNos($userId, $custodyBoxNos ?? []);
                 }
             });
 
@@ -521,7 +580,7 @@ class UserAdminController extends Controller
                 'module_code' => 'users',
                 'entity_type' => 'APP_USERS',
                 'entity_id' => $userId,
-                'description_ar' => $this->describeUpdate($input, $grantsChanged, $userId),
+                'description_ar' => $this->describeUpdate($input, $grantsChanged, $userId, $custodyChanged),
             ], $request);
 
             $row = $this->findUser($userId);
@@ -636,6 +695,11 @@ class UserAdminController extends Controller
                 DB::connection('oracle')->statement(
                     "DELETE FROM ACCOUNTS.PERSONAL_ACCESS_TOKENS
                       WHERE TOKENABLE_ID = :user_id AND TOKENABLE_TYPE = 'App\\Models\\User'",
+                    ['user_id' => $userId]
+                );
+
+                DB::connection('oracle')->statement(
+                    'DELETE FROM ACCOUNTS.BOX_USR WHERE USRID = :user_id',
                     ['user_id' => $userId]
                 );
 
@@ -1031,6 +1095,142 @@ class UserAdminController extends Controller
     }
 
     /**
+     * أرقام عهود المستخدم من جدول الربط الإرثي؛ فشل القراءة لا يكسر شاشة التفاصيل.
+     * Read a user's custody numbers from the legacy link table; a read failure must not break details.
+     *
+     * @return list<int>
+     */
+    private function custodyBoxNos(int $userId): array
+    {
+        try {
+            $rows = DB::connection('oracle')->select(
+                'SELECT BOX_ID AS BOX_NO FROM ACCOUNTS.BOX_USR WHERE USRID = :user_id ORDER BY BOX_ID',
+                ['user_id' => $userId]
+            );
+
+            return array_values(array_unique(array_map(
+                fn ($row): int => $this->intOf((array) $row, 'BOX_NO'),
+                $rows
+            )));
+        } catch (Throwable $e) {
+            logger()->warning('تعذر قراءة عهود المستخدم / Could not read user custody accounts.', [
+                'user_id' => $userId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
+    }
+
+    /**
+     * تحقق من أرقام العهد الموجودة، مع إبقاء العهد الإرثية المحفوظة التي حُذفت من BANK_BOX.
+     * Validate existing box numbers while preserving saved legacy orphans removed from BANK_BOX.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array{0: list<int>|null, 1: JsonResponse|null}
+     */
+    private function prepareCustodyBoxNos(array $input, ?int $userId = null): array
+    {
+        if (! array_key_exists('custody_box_nos', $input)) {
+            return [null, null];
+        }
+
+        $raw = $input['custody_box_nos'];
+
+        if (! is_array($raw) || count($raw) > 100) {
+            return [null, response()->json([
+                'success' => false,
+                'message' => 'قائمة حسابات العهد غير صالحة / Invalid custody account list.',
+                'errors' => ['custody_box_nos' => ['يجب أن تكون مصفوفة لا تتجاوز 100 حساب / Must be an array of at most 100 accounts.']],
+            ], 422)];
+        }
+
+        $numbers = [];
+
+        foreach ($raw as $value) {
+            if (is_bool($value) || filter_var($value, FILTER_VALIDATE_INT) === false) {
+                return [null, response()->json([
+                    'success' => false,
+                    'message' => 'قائمة حسابات العهد غير صالحة / Invalid custody account list.',
+                    'errors' => ['custody_box_nos' => ['كل عنصر يجب أن يكون رقماً صحيحاً / Every item must be an integer.']],
+                ], 422)];
+            }
+
+            $number = (int) $value;
+
+            if ($number < 0) {
+                return [null, response()->json([
+                    'success' => false,
+                    'message' => 'قائمة حسابات العهد غير صالحة / Invalid custody account list.',
+                    'errors' => ['custody_box_nos' => ['رقم الحساب لا يمكن أن يكون سالباً / Account numbers cannot be negative.']],
+                ], 422)];
+            }
+
+            if (! in_array($number, $numbers, true)) {
+                $numbers[] = $number;
+            }
+        }
+
+        if ($numbers === []) {
+            return [[], null];
+        }
+
+        $placeholders = [];
+        $bindings = [];
+
+        foreach ($numbers as $index => $number) {
+            $key = 'custody_box_'.$index;
+            $placeholders[] = ':'.$key;
+            $bindings[$key] = $number;
+        }
+
+        $rows = DB::connection('oracle')->select(
+            'SELECT B_ID AS BOX_NO FROM ACCOUNTS.BANK_BOX WHERE B_ID IN ('.implode(', ', $placeholders).')',
+            $bindings
+        );
+        $known = array_map(fn ($row): int => $this->intOf((array) $row, 'BOX_NO'), $rows);
+        $saved = $userId === null ? [] : $this->custodyBoxNos($userId);
+        $unknown = array_values(array_diff($numbers, array_unique(array_merge($known, $saved))));
+
+        if ($unknown !== []) {
+            return [null, response()->json([
+                'success' => false,
+                'message' => 'بعض حسابات العهد غير موجودة / Some custody accounts do not exist.',
+                'errors' => ['custody_box_nos' => $unknown],
+            ], 422)];
+        }
+
+        return [$numbers, null];
+    }
+
+    /**
+     * مزامنة ذرية بالحذف وإعادة الإدراج — بلا DDL وبلا تعديل في BANK_BOX.
+     * Atomic delete-and-reinsert synchronization — no DDL and no changes to BANK_BOX.
+     *
+     * @param  list<int>  $boxNos
+     */
+    private function syncCustodyBoxNos(int $userId, array $boxNos): void
+    {
+        DB::connection('oracle')->statement(
+            'DELETE FROM ACCOUNTS.BOX_USR WHERE USRID = :user_id',
+            ['user_id' => $userId]
+        );
+
+        foreach (array_values($boxNos) as $index => $boxNo) {
+            DB::connection('oracle')->insert(
+                'INSERT INTO ACCOUNTS.BOX_USR (USRID, BOX_ID, ACTIVE, COSTCN_ID)
+                 VALUES (:user_id, :box_id, :active, :costcn_id)',
+                [
+                    'user_id' => $userId,
+                    'box_id' => $boxNo,
+                    'active' => 1,
+                    'costcn_id' => 101 + $index,
+                ]
+            );
+        }
+    }
+
+    /**
      * هل الاسم مستخدم؟ يعيد صف التعارض أو null
      * Is the username taken? Returns the conflicting row or null
      *
@@ -1257,7 +1457,7 @@ class UserAdminController extends Controller
      *
      * @param  array<string, mixed>  $input
      */
-    private function describeUpdate(array $input, bool $grantsChanged, int $userId): string
+    private function describeUpdate(array $input, bool $grantsChanged, int $userId, bool $custodyChanged = false): string
     {
         $labels = [
             'user_name_en' => 'الاسم',
@@ -1280,6 +1480,10 @@ class UserAdminController extends Controller
 
         if ($grantsChanged) {
             $changed[] = 'الصلاحيات';
+        }
+
+        if ($custodyChanged) {
+            $changed[] = 'حسابات العهد';
         }
 
         $prefix = 'تحديث المستخدم رقم '.$userId;
