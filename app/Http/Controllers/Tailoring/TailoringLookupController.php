@@ -369,6 +369,9 @@ class TailoringLookupController extends Controller
                 $bindings['cust_ben'] = $custNo;
             } else {
                 $custFilter = 'WHERE b.CUTTING_OR_SLAES = :k';
+                if ($scope === 'all' && $beneficiary === '' && $search === '') {
+                    $custFilter .= ' AND s.SEQ_NO >= (SELECT NVL(MAX(SEQ_NO), 0) - 500 FROM ACCOUNTS.SALES_DETAILES_SHAPES)';
+                }
             }
 
             if ($beneficiary !== '') {
@@ -433,7 +436,12 @@ class TailoringLookupController extends Controller
             $rows = DB::connection('oracle')->select(
                 "SELECT BILL_NO, YEAR, SEQ_NO, SHAPE_STYLE_NO, STYLE_NAME,
                         BENEFICIARYNAME, MANUAL_BILL_NO, CUST_NO, CUST_NAME,
-                        BILL_TEL, DAT_ISO, PIECES
+                        BILL_TEL, DAT_ISO,
+                        NVL((SELECT COUNT(*)
+                               FROM ACCOUNTS.MULTI_CLOTHS m
+                              WHERE m.BILL_NO = outer_rows.BILL_NO
+                                AND m.YEAR = outer_rows.YEAR
+                                AND m.SEQ_NO = outer_rows.SEQ_NO), 0) AS PIECES
                    FROM (
                        SELECT ranked_rows.*, ROW_NUMBER() OVER (
                                   ORDER BY DAT_SORT DESC, SEQ_NO DESC
@@ -450,19 +458,14 @@ class TailoringLookupController extends Controller
                                     MAX(b.CUST_NAME) AS CUST_NAME,
                                     MAX(b.TEL_NO1) AS BILL_TEL,
                                     TO_CHAR(MAX(b.DAT), 'YYYY-MM-DD') AS DAT_ISO,
-                                    MAX(b.DAT) AS DAT_SORT,
-                                    NVL((SELECT COUNT(*)
-                                           FROM ACCOUNTS.MULTI_CLOTHS m
-                                          WHERE m.BILL_NO = s.BILL_NO
-                                            AND m.YEAR = s.YEAR
-                                            AND m.SEQ_NO = s.SEQ_NO), 0) AS PIECES
+                                    MAX(b.DAT) AS DAT_SORT
                                FROM ACCOUNTS.SALES_DETAILES_SHAPES s
                                JOIN ACCOUNTS.SALES_BILL b
                                  ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
                                {$custFilter}
                               GROUP BY s.BILL_NO, s.YEAR, s.SEQ_NO
                          ) ranked_rows
-                   )
+                   ) outer_rows
                   WHERE RN > :row_start AND RN <= :row_end",
                 $bindings
             );
@@ -616,20 +619,38 @@ class TailoringLookupController extends Controller
         }
 
         try {
+            $searchFilter = '';
+            $bindings = [
+                'k' => TailoringPolicy::CUTTING_OR_SLAES,
+                'cap' => self::MAX_BENEFICIARIES,
+            ];
+            if ($search !== '') {
+                $oracleSearch = ArabicEncoding::toOracleSearchChars($search);
+                $searchFilter = ' AND (s.BENEFICIARYNAME LIKE :q_oracle OR s.BENEFICIARYNAME LIKE :q_plain)';
+                $bindings['q_oracle'] = '%'.($oracleSearch ?? $search).'%';
+                $bindings['q_plain'] = '%'.$search.'%';
+            }
+
             if ($scope === 'all') {
+                $recentFilter = $search === ''
+                    ? ' AND s.SEQ_NO >= (SELECT NVL(MAX(SEQ_NO), 0) - 5000 FROM ACCOUNTS.SALES_DETAILES_SHAPES)'
+                    : '';
                 $rows = DB::connection('oracle')->select(
-                    'SELECT DISTINCT s.BENEFICIARYNAME AS BENEFICIARY
-                       FROM ACCOUNTS.SALES_DETAILES_SHAPES s
-                       JOIN ACCOUNTS.SALES_BILL b
-                         ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
-                      WHERE b.CUTTING_OR_SLAES = :k
-                        AND s.BENEFICIARYNAME IS NOT NULL
-                      ORDER BY BENEFICIARY',
-                    [
-                        'k' => TailoringPolicy::CUTTING_OR_SLAES,
-                    ]
+                    'SELECT * FROM (
+                        SELECT DISTINCT s.BENEFICIARYNAME AS BENEFICIARY
+                          FROM ACCOUNTS.SALES_DETAILES_SHAPES s
+                          JOIN ACCOUNTS.SALES_BILL b
+                            ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
+                         WHERE b.CUTTING_OR_SLAES = :k
+                           AND s.BENEFICIARYNAME IS NOT NULL'
+                           .$recentFilter
+                           .$searchFilter.'
+                         ORDER BY BENEFICIARY
+                     ) WHERE ROWNUM <= :cap',
+                    $bindings
                 );
             } else {
+                $bindings['cust'] = $custNo;
                 $rows = DB::connection('oracle')->select(
                     'SELECT * FROM (
                         SELECT DISTINCT s.BENEFICIARYNAME AS BENEFICIARY
@@ -638,14 +659,11 @@ class TailoringLookupController extends Controller
                             ON b.BILL_NO = s.BILL_NO AND b.YEAR = s.YEAR
                          WHERE b.CUST_NO = :cust
                            AND b.CUTTING_OR_SLAES = :k
-                           AND s.BENEFICIARYNAME IS NOT NULL
+                           AND s.BENEFICIARYNAME IS NOT NULL'
+                           .$searchFilter.'
                          ORDER BY BENEFICIARY
                      ) WHERE ROWNUM <= :cap',
-                    [
-                        'cust' => $custNo,
-                        'k' => TailoringPolicy::CUTTING_OR_SLAES,
-                        'cap' => self::MAX_BENEFICIARIES,
-                    ]
+                    $bindings
                 );
             }
 
