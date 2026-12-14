@@ -82,13 +82,24 @@ final class TailoringPosting
         $texts = self::lineTexts($invoiceNo, $customerName, $pieces);
 
         if (! ($doc['deposit_only'] ?? false)) {
-            // 1) حساب العميل/العامل مديناً بالإجمالي — GIVING رقم العميل دائماً
-            // 1) The party ledger is debited with the total — GIVING is always the customer No.
-            self::insertLine($entryNo, (int) $doc['party_account'], $total, $giving, $invoiceNo, $texts['sale']);
-
-            // 2) مبيعات آجلة دائنة بالإجمالي — بصياغة القديم «فاتورة مبيعات رقم …»
-            // 2) Revenue credited with the total — the legacy wording «فاتورة مبيعات رقم …».
+            // 1) مبيعات آجلة دائنة بالإجمالي أولاً — بصياغة القديم «فاتورة مبيعات رقم …»
+            // 1) Revenue credited with the total first — the legacy wording «فاتورة مبيعات رقم …».
             self::insertLine($entryNo, (int) $doc['credit_account'], -$total, $giving, $invoiceNo, $texts['revenue']);
+
+            // 2) أطراف حساب العميل/المستفيدين مدينة — GIVING رقم العميل الرئيسي دائماً
+            // 2) Customer/beneficiary debit lines — GIVING is always the main customer No.
+            $partyLines = $doc['party_lines'] ?? null;
+            if (is_array($partyLines) && $partyLines !== []) {
+                foreach ($partyLines as $line) {
+                    $lineName = trim((string) ($line['name'] ?? '')) ?: $customerName;
+                    $linePieces = max(1, (int) ($line['pieces'] ?? 1));
+                    $lineAmount = round((float) ($line['amount'] ?? 0), 2);
+                    $lineTexts = self::lineTexts($invoiceNo, $lineName, $linePieces);
+                    self::insertLine($entryNo, (int) $doc['party_account'], $lineAmount, $giving, $invoiceNo, $lineTexts['sale']);
+                }
+            } else {
+                self::insertLine($entryNo, (int) $doc['party_account'], $total, $giving, $invoiceNo, $texts['sale']);
+            }
         }
 
         // 3 و 4) العربون: الصندوق مدين والعميل دائن به / the deposit: cash debit, party credit
@@ -98,6 +109,57 @@ final class TailoringPosting
         }
 
         return $entryNo;
+    }
+
+    /**
+     * تجميع أقمشة الفاتورة حسب المستفيد (أو العميل الرئيسي إذا كان المستفيد فارغاً).
+     * Group invoice pieces by beneficiary (or main customer when beneficiary is empty).
+     *
+     * @param  array<int, array<string, mixed>>  $models
+     * @return array<int, array{name: string, amount: float, pieces: int}>
+     */
+    public static function groupBeneficiaryLines(array $models, string $mainCustomerName, ?float $expectedTotal = null): array
+    {
+        $mainName = trim($mainCustomerName);
+        $groups = [];
+
+        foreach ($models as $model) {
+            $beneficiary = trim((string) ($model['beneficiary'] ?? ''));
+            $name = $beneficiary !== '' ? $beneficiary : $mainName;
+            $key = mb_strtolower($name, 'UTF-8');
+
+            if (! isset($groups[$key])) {
+                $groups[$key] = [
+                    'name' => $name,
+                    'amount' => 0.0,
+                    'pieces' => 0,
+                ];
+            }
+
+            foreach ($model['pieces'] ?? [] as $piece) {
+                $groups[$key]['amount'] += round((float) ($piece['price'] ?? 0), 2);
+                $groups[$key]['pieces']++;
+            }
+        }
+
+        $result = [];
+        foreach ($groups as $group) {
+            if ($group['pieces'] > 0) {
+                $group['amount'] = round($group['amount'], 2);
+                $result[] = $group;
+            }
+        }
+
+        if ($expectedTotal !== null && $result !== []) {
+            $sum = round(array_sum(array_column($result, 'amount')), 2);
+            $diff = round($expectedTotal - $sum, 2);
+            if ($diff !== 0.0) {
+                $lastIdx = count($result) - 1;
+                $result[$lastIdx]['amount'] = round($result[$lastIdx]['amount'] + $diff, 2);
+            }
+        }
+
+        return $result;
     }
 
     /**

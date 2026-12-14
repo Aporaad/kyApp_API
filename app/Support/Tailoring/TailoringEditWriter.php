@@ -46,7 +46,7 @@ final class TailoringEditWriter
             $prepared['manual_no'] = (int) $old['identity']['manual_bill_no'];
             $this->assertEditableIdentity($request, $old);
             $newKind = (int) $prepared['header']['bill_kind'];
-            if ($newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
+            if ($newKind === 3) {
                 $this->changeKindWithoutPosting($newKind, $old, $request, $prepared['finance']);
 
                 return TailoringEditSnapshot::read($billNo, $year);
@@ -87,9 +87,16 @@ final class TailoringEditWriter
                         (string) $prepared['customer']['cust_name']
                     );
                 } else {
+                    $financeWithParties = array_merge($prepared['finance'], [
+                        'party_lines' => TailoringPosting::groupBeneficiaryLines(
+                            $prepared['models'] ?? [],
+                            (string) $prepared['customer']['cust_name'],
+                            (float) $prepared['finance']['total']
+                        ),
+                    ]);
                     TailoringFinancialUpdate::apply(
                         $old,
-                        $prepared['finance'],
+                        $financeWithParties,
                         (string) ($prepared['header']['details'] ?? $old['header']['details']),
                         (string) $prepared['date'],
                         (int) $prepared['manual_no'],
@@ -128,7 +135,7 @@ final class TailoringEditWriter
         return $this->transaction(function () use ($request, $billNo, $year, $expected): array {
             $old = $this->lockedSnapshot($billNo, $year, $expected);
             $newKind = (int) ($request->input('header.bill_kind') ?? $old['identity']['bill_kind']);
-            if ($newKind === 3 || (int) $old['identity']['bill_kind'] === 3) {
+            if ($newKind === 3) {
                 $finance = $this->financialPayload($request, $old);
                 $this->changeKindWithoutPosting($newKind, $old, $request, $finance);
 
@@ -353,9 +360,9 @@ final class TailoringEditWriter
     private function changeKindWithoutPosting(int $newKind, array $old, Request $request, array $finance = []): void
     {
         $oldKind = (int) $old['identity']['bill_kind'];
-        if ($oldKind === 3) {
-            throw new TailoringEditException('الفاتورة ملغية بالفعل ولا يمكن إعادة تفعيلها / A cancelled invoice cannot be reactivated', 409, 'already_cancelled');
-        }
+        // if ($oldKind === 3) {
+        //     throw new TailoringEditException('الفاتورة ملغية بالفعل ولا يمكن إعادة تفعيلها / A cancelled invoice cannot be reactivated', 409, 'already_cancelled');
+        // }
         if ($newKind === 3 && ! in_array($oldKind, [1, 2, 4], true)) {
             throw new TailoringEditException('لا يمكن إلغاء هذه الفاتورة / This invoice state cannot be cancelled', 409, 'invalid_cancel_state');
         }
@@ -433,11 +440,14 @@ final class TailoringEditWriter
         int $custNo,
         string $custName
     ): void {
+        $total = (float) $finance['total'];
+        $partyLines = TailoringPosting::groupBeneficiaryLines($snapshot['models'] ?? [], $custName, $total);
+
         $entryNo = TailoringPosting::postBill([
             'date' => $date,
             'manual_no' => $manualNo,
             'cust_no' => $custNo,
-            'total' => (float) $finance['total'],
+            'total' => $total,
             'paid' => (float) $finance['paid'],
             'party_account' => (int) ($finance['acc_no'] ?? $snapshot['finance']['acc_no']),
             'credit_account' => (int) ($finance['credit_account'] ?? $finance['acc_no1']),
@@ -450,6 +460,7 @@ final class TailoringEditWriter
                 static fn (array $model): int => count($model['pieces'] ?? []),
                 $snapshot['models'] ?? []
             )),
+            'party_lines' => $partyLines,
         ]);
         DB::connection('oracle')->update(
             'UPDATE ACCOUNTS.SALES_BILL SET ENTRY_NO = :entry_no WHERE BILL_NO = :bill_no AND YEAR = :year',

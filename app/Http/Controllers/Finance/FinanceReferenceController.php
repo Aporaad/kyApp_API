@@ -45,9 +45,11 @@ class FinanceReferenceController extends FinanceBaseController
                     'balance' => round((float) ($this->num($r, 'BALANCE') ?? 0), 2),
                 ];
             }, DB::connection('oracle')->select(
-                'SELECT ACC_NO, ACC_NAME, BALANCE FROM ACCOUNTS.CHART_ACC
-                  WHERE ACC_NO BETWEEN :lo AND :hi AND NVL(STOPPING_ACC, 0) <> 1
-                  ORDER BY ACC_NO',
+                'SELECT c.ACC_NO, c.ACC_NAME,
+                        NVL((SELECT SUM(NVL(e.ENTRY_MNT, 0)) FROM ACCOUNTS.ENTRY_SUB e WHERE e.ACC_NO = c.ACC_NO), 0) AS BALANCE
+                   FROM ACCOUNTS.CHART_ACC c
+                  WHERE c.ACC_NO BETWEEN :lo AND :hi AND NVL(c.STOPPING_ACC, 0) <> 1
+                  ORDER BY c.ACC_NO',
                 ['lo' => FinancePolicy::CASH_RANGE[0], 'hi' => FinancePolicy::BANK_RANGE[1]]
             ));
 
@@ -183,21 +185,21 @@ class FinanceReferenceController extends FinanceBaseController
             $rows = DB::connection('oracle')->select(
                 "SELECT 'employee' AS WORKER_TYPE, w.EMP_NO AS WORKER_ID,
                         w.EMP_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
-                        c.BALANCE
+                        NVL((SELECT SUM(NVL(e.ENTRY_MNT, 0)) FROM ACCOUNTS.ENTRY_SUB e WHERE e.ACC_NO = w.ACC_NO), 0) AS BALANCE
                    FROM ACCOUNTS.TAILOR_EMPLOYEES w
                    JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
                   WHERE w.ACC_NO IS NOT NULL
                  UNION ALL
                  SELECT 'cutter' AS WORKER_TYPE, w.CUTTER_NO AS WORKER_ID,
                         w.CUTTER_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
-                        c.BALANCE
+                        NVL((SELECT SUM(NVL(e.ENTRY_MNT, 0)) FROM ACCOUNTS.ENTRY_SUB e WHERE e.ACC_NO = w.ACC_NO), 0) AS BALANCE
                    FROM ACCOUNTS.CUTTER w
                    JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
                   WHERE w.ACC_NO IS NOT NULL
                  UNION ALL
                  SELECT 'tailor' AS WORKER_TYPE, w.TAILOR_NO AS WORKER_ID,
                         w.TAILOR_NAME AS WORKER_NAME, w.ACC_NO, c.ACC_NAME,
-                        c.BALANCE
+                        NVL((SELECT SUM(NVL(e.ENTRY_MNT, 0)) FROM ACCOUNTS.ENTRY_SUB e WHERE e.ACC_NO = w.ACC_NO), 0) AS BALANCE
                    FROM ACCOUNTS.TAILOR w
                    JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = w.ACC_NO
                   WHERE w.ACC_NO IS NOT NULL

@@ -325,6 +325,9 @@ class TailoringCreateController extends Controller
             ? (string) $header['details']
             : 'عليكم فاتورة تفصيل آجلة رقم '.$manualNo;
 
+        $custName = (string) ($customer['cust_name'] ?? '');
+        $partyLines = TailoringPosting::groupBeneficiaryLines($payload['models'] ?? [], $custName, $total);
+
         // الموقوفة والمعلقة تحفظان العربون فقط؛ لا تُرحّل أطراف إجمالي الفاتورة.
         // Stopped and pending bills post the deposit only, never the invoice-value lines.
         $entryNo = TailoringPosting::postBill([
@@ -339,8 +342,9 @@ class TailoringCreateController extends Controller
             // The deposit account is always saved as sent — a zero deposit keeps it (literal request 2026-11-30).
             'cash_account' => isset($finance['cash_account']) ? (int) $finance['cash_account'] : null,
             'note' => $details,
-            'cust_name' => (string) ($customer['cust_name'] ?? ''),
+            'cust_name' => $custName,
             'pieces' => $payload['pieces_count'],
+            'party_lines' => $partyLines,
             'deposit_only' => in_array((int) $header['bill_kind'], [2, 4], true),
         ]);
 

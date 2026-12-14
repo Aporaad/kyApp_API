@@ -151,6 +151,13 @@ final class TailoringFinancialUpdate
         $oldManual = (int) $oldSnapshot['identity']['manual_bill_no'];
         $oldCustNo = (int) $oldSnapshot['header']['cust_no'];
         $newFinance = array_merge($oldFinance, $newFinance);
+        if (! $depositOnly && empty($newFinance['party_lines']) && ! empty($oldSnapshot['models'])) {
+            $newFinance['party_lines'] = TailoringPosting::groupBeneficiaryLines(
+                $oldSnapshot['models'],
+                $custName,
+                (float) ($newFinance['total'] ?? 0)
+            );
+        }
         $affectedAccounts = [];
 
         // الاستبدال الحرفي: حركات الفاتورة القديمة في القيد تُحذف، والحركات المعدلة
@@ -197,15 +204,34 @@ final class TailoringFinancialUpdate
         $finance = $snapshot['finance'];
         $manual = (int) $snapshot['identity']['manual_bill_no'];
         $custNo = (int) $snapshot['header']['cust_no'];
-        $expected = self::targetLines(
-            $finance,
-            $manual,
-            $custNo,
-            (string) $snapshot['header']['cust_name']
-        );
-        if (count($lines) !== count($expected)) {
+        $custName = (string) $snapshot['header']['cust_name'];
+        $depositOnly = in_array((int) ($snapshot['header']['bill_kind'] ?? 1), [2, 4], true);
+
+        $expectedSingle = self::targetLines($finance, $manual, $custNo, $custName, $depositOnly);
+        $expectedMulti = null;
+        if (! $depositOnly && ! empty($snapshot['models'])) {
+            $multiFinance = array_merge($finance, [
+                'party_lines' => TailoringPosting::groupBeneficiaryLines(
+                    $snapshot['models'],
+                    $custName,
+                    (float) ($finance['total'] ?? 0)
+                ),
+            ]);
+            $expectedMulti = self::targetLines($multiFinance, $manual, $custNo, $custName, false);
+        }
+
+        $candidates = array_values(array_filter([$expectedMulti, $expectedSingle]));
+        $matchedCandidate = null;
+        foreach ($candidates as $candidate) {
+            if (count($lines) === count($candidate)) {
+                $matchedCandidate = $candidate;
+                break;
+            }
+        }
+        if ($matchedCandidate === null) {
             return false;
         }
+        $expected = $matchedCandidate;
         $remaining = [];
         foreach ($lines as $line) {
             if (CuttingViewReader::num($line, 'SEQ_PRICE') !== null
@@ -261,20 +287,38 @@ final class TailoringFinancialUpdate
         $total = round((float) $finance['total'], 2);
         $paid = round((float) $finance['paid'], 2);
         $texts = TailoringPosting::lineTexts($manualNo, $custName);
-        $lines = $depositOnly ? [] : [
-            'party_sale' => [
-                'acc_no' => (int) $finance['acc_no'],
-                'amount' => self::accountAmount((int) $finance['acc_no'], $total, $finance, false),
-                'seq_price' => self::sequencePrice((int) $finance['acc_no'], $finance),
-                'details' => $texts['sale'],
-            ],
-            'credit_sale' => [
+        $lines = [];
+        if (! $depositOnly) {
+            $lines['credit_sale'] = [
                 'acc_no' => (int) $finance['acc_no1'],
                 'amount' => -self::accountAmount((int) $finance['acc_no1'], $total, $finance, true),
                 'seq_price' => self::sequencePrice((int) $finance['acc_no1'], $finance),
-                'details' => $texts['sale'],
-            ],
-        ];
+                'details' => $texts['revenue'],
+            ];
+
+            $partyLines = $finance['party_lines'] ?? null;
+            if (is_array($partyLines) && $partyLines !== []) {
+                foreach ($partyLines as $idx => $partyLine) {
+                    $lineName = trim((string) ($partyLine['name'] ?? '')) ?: $custName;
+                    $linePieces = max(1, (int) ($partyLine['pieces'] ?? 1));
+                    $lineAmount = round((float) ($partyLine['amount'] ?? 0), 2);
+                    $lineTexts = TailoringPosting::lineTexts($manualNo, $lineName, $linePieces);
+                    $lines['party_sale_'.$idx] = [
+                        'acc_no' => (int) $finance['acc_no'],
+                        'amount' => self::accountAmount((int) $finance['acc_no'], $lineAmount, $finance, false),
+                        'seq_price' => self::sequencePrice((int) $finance['acc_no'], $finance),
+                        'details' => $lineTexts['sale'],
+                    ];
+                }
+            } else {
+                $lines['party_sale'] = [
+                    'acc_no' => (int) $finance['acc_no'],
+                    'amount' => self::accountAmount((int) $finance['acc_no'], $total, $finance, false),
+                    'seq_price' => self::sequencePrice((int) $finance['acc_no'], $finance),
+                    'details' => $texts['sale'],
+                ];
+            }
+        }
         if ($paid > 0) {
             $lines['cash_deposit'] = [
                 'acc_no' => (int) $finance['acc_no2'],

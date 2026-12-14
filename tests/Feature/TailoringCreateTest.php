@@ -700,3 +700,31 @@ test('every entry side carries its own sub-detail wording', function () {
         ->and($texts['cash'])->toBe('واصل من /عميل وهمي للتجارب فاتورة رقم 15464')
         ->and($texts['deposit'])->toBe('واصل من فاتورة رقم 15464 - عميل وهمي للتجارب');
 });
+
+test('groupBeneficiaryLines splits customer and beneficiaries with exact counts and totals', function () {
+    $models = [
+        [
+            'beneficiary' => null,
+            'pieces' => [['price' => 10000], ['price' => 15000]],
+        ],
+        [
+            'beneficiary' => 'خالد',
+            'pieces' => [['price' => 12000]],
+        ],
+        [
+            'beneficiary' => 'علي',
+            'pieces' => [['price' => 14000]],
+        ],
+        [
+            'beneficiary' => 'خالد',
+            'pieces' => [['price' => 8000]],
+        ],
+    ];
+
+    $lines = TailoringPosting::groupBeneficiaryLines($models, 'أحمد', 59000.0);
+
+    expect($lines)->toHaveCount(3)
+        ->and($lines[0])->toBe(['name' => 'أحمد', 'amount' => 25000.0, 'pieces' => 2])
+        ->and($lines[1])->toBe(['name' => 'خالد', 'amount' => 20000.0, 'pieces' => 2])
+        ->and($lines[2])->toBe(['name' => 'علي', 'amount' => 14000.0, 'pieces' => 1]);
+});
