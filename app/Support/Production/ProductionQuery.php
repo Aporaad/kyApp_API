@@ -689,7 +689,7 @@ final class ProductionQuery
         return DB::connection('oracle')->select(
             'SELECT CUTTER_NO, CUTTER_NAME, CUTTER_PHONE1, CUTTER_STATUS
                FROM ACCOUNTS.CUTTER
-              WHERE NVL(CUTTER_STATUS, 0) = 1
+              WHERE TRIM(CUTTER_STATUS) IS NOT NULL
               ORDER BY CUTTER_NAME'
         );
     }
