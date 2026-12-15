@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 class FinanceReferenceController extends FinanceBaseController
 {
     /** قاموس النماذج والفلاتر / the forms' and filters' reference payload */
-    public function reference(): JsonResponse
+    public function reference(Request $request): JsonResponse
     {
         try {
             $types = array_map(function ($row): array {
@@ -72,11 +72,40 @@ class FinanceReferenceController extends FinanceBaseController
                 ];
             }
 
+            $userId = (int) ($request->user()?->getAuthIdentifier() ?? 0);
+            $custodyBoxes = $userId > 0 ? array_map(function ($row): array {
+                $r = (array) $row;
+                $accNo = (int) $this->int($r, 'ACC_NO');
+                $curNo = (int) ($this->int($r, 'CURR_ID') ?? FinancePolicy::currencyOf($accNo));
+
+                return [
+                    'box_no' => (int) $this->int($r, 'BOX_NO'),
+                    'box_name' => $this->str($r, 'BOX_NAME'),
+                    'acc_no' => $accNo,
+                    'acc_name' => $this->str($r, 'ACC_NAME'),
+                    'kind' => FinancePolicy::boxKind($accNo) ?? 'custody',
+                    'cur_no' => $curNo,
+                    'cur_name' => EntryLedger::currencyNames()[$curNo] ?? null,
+                    'balance' => round((float) ($this->num($r, 'BALANCE') ?? 0), 2),
+                ];
+            }, DB::connection('oracle')->select(
+                'SELECT b.B_ID AS BOX_NO, b.B_NAME AS BOX_NAME, b.ACC_ID AS ACC_NO, NVL(c.ACC_NAME, b.B_NAME) AS ACC_NAME,
+                        b.CURR_ID,
+                        NVL((SELECT SUM(NVL(e.ENTRY_MNT, 0)) FROM ACCOUNTS.ENTRY_SUB e WHERE e.ACC_NO = b.ACC_ID), 0) AS BALANCE
+                   FROM ACCOUNTS.BOX_USR u
+                   JOIN ACCOUNTS.BANK_BOX b ON b.B_ID = u.BOX_ID
+                   LEFT JOIN ACCOUNTS.CHART_ACC c ON c.ACC_NO = b.ACC_ID
+                  WHERE u.USRID = :user_id AND NVL(u.ACTIVE, 1) = 1
+                  ORDER BY u.COSTCN_ID, b.B_ID',
+                ['user_id' => $userId]
+            )) : [];
+
             $today = (array) DB::connection('oracle')->selectOne("SELECT TO_CHAR(SYSDATE,'YYYY-MM-DD') AS D FROM DUAL");
 
             return $this->ok('تم جلب المراجع / References retrieved', [
                 'entry_types' => $types,
                 'boxes' => $boxes,
+                'custody_boxes' => $custodyBoxes,
                 'default_boxes' => $defaults,
                 'currencies' => $currencies,
                 'cheque_types' => array_map(

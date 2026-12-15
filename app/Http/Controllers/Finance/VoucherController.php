@@ -7,6 +7,7 @@ use App\Support\Finance\ArabicTafkeet;
 use App\Support\Finance\EntryAudit;
 use App\Support\Finance\EntryLedger;
 use App\Support\Finance\FinancePolicy;
+use App\Support\Finance\PayableDocumentWriter;
 use App\Support\SessionPolicy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -142,6 +143,10 @@ class VoucherController extends FinanceBaseController
                 $columns['CREATED_BY'] = $creatorId;
                 $columns['CREATED_BY_NAME'] = $creatorName;
                 $this->insertVoucher($def, $source, $no, $year, $columns);
+                if ($this->isWorkerWithdrawal($request)) {
+                    $boxAccName = (string) ($payload['box_name'] ?? '');
+                    PayableDocumentWriter::insert($payload, $entryNo, (int) $creatorId, $boxAccName);
+                }
 
                 return ['no' => $no, 'year' => $year, 'entry_no' => $entryNo, 'source' => $source];
             }));
@@ -192,6 +197,10 @@ class VoucherController extends FinanceBaseController
                 $columns['LAST_UPDATED_BY'] = $userId;
                 $columns['LAST_UPDATED_BY_NAME'] = $userName;
                 $this->updateVoucher($def, $source, $no, $year, $columns);
+                if ($this->isWorkerWithdrawal($request)) {
+                    $boxAccName = (string) ($payload['box_name'] ?? '');
+                    PayableDocumentWriter::updateByEntry($entryNo, $payload, (int) $userId, $boxAccName);
+                }
             });
 
             $this->logActivity($request, $this->module($direction), 'updated', $def['entity'], "{$no}/{$year}",
@@ -222,6 +231,9 @@ class VoucherController extends FinanceBaseController
                     "DELETE FROM {$def['table']} WHERE {$def['no']} = :no AND YEAR = :year",
                     ['no' => $no, 'year' => $year]
                 );
+                if ($this->isWorkerWithdrawal($request)) {
+                    PayableDocumentWriter::deleteByEntry($entryNo);
+                }
                 EntryLedger::deleteEntry($entryNo);
             });
 
@@ -587,22 +599,26 @@ class VoucherController extends FinanceBaseController
         $boxAcc = (int) $data['box_acc_no'];
 
         if ($worker) {
-            $userBox = $request->user()?->getAttribute('CASH_ACC_NO')
-                ?? $request->user()?->getAttribute('cash_acc_no');
-            $userBox = (int) $userBox;
-            if ($userBox < 1) {
-                return $this->fail('لا يوجد صندوق افتراضي للمستخدم / The user has no default cash box', 422, ['box_acc_no' => 'missing']);
+            $userId = (int) ($request->user()?->getAuthIdentifier() ?? 0);
+            $custodyAccs = $userId > 0 ? array_map(
+                static fn ($r): int => (int) (((array) $r)['ACC_ID'] ?? ((array) $r)['acc_id'] ?? 0),
+                DB::connection('oracle')->select(
+                    'SELECT DISTINCT b.ACC_ID
+                       FROM ACCOUNTS.BOX_USR u
+                       JOIN ACCOUNTS.BANK_BOX b ON b.B_ID = u.BOX_ID
+                      WHERE u.USRID = :user_id AND NVL(u.ACTIVE, 1) = 1 AND b.ACC_ID IS NOT NULL',
+                    ['user_id' => $userId]
+                )
+            ) : [];
+            if ($custodyAccs === []) {
+                return $this->fail('لا توجد حسابات عهد مربوطة بالمستخدم / No custody accounts assigned to the user', 422, ['box_acc_no' => 'missing']);
             }
-            if ($boxAcc !== $userBox && ! $this->can($request, 'tailoring.cash_boxes_view')) {
-                return $this->forbidden('اختيار صناديق النقدية');
-            }
-            if (! $this->can($request, 'tailoring.cash_boxes_view')) {
-                $boxAcc = $userBox;
-                $data['box_acc_no'] = $boxAcc;
+            if (! in_array($boxAcc, $custodyAccs, true)) {
+                return $this->fail('حساب الصندوق المختار ليس من عهد المستخدم / Selected box is not in user custody accounts', 422, ['box_acc_no' => 'invalid_custody']);
             }
         }
 
-        if (FinancePolicy::boxKind($boxAcc) !== $source) {
+        if (! $worker && FinancePolicy::boxKind($boxAcc) !== $source) {
             return $this->fail($bank ? 'اختر حساب بنك (122…) / Pick a bank account' : 'اختر صندوقاً نقدياً (121…) / Pick a cash box', 422, ['box_acc_no' => 'kind']);
         }
 
