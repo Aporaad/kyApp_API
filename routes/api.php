@@ -11,6 +11,7 @@ use App\Http\Controllers\Finance\FinancialSearchController;
 use App\Http\Controllers\Finance\JournalEntryController;
 use App\Http\Controllers\Finance\TempEntryController;
 use App\Http\Controllers\Finance\VoucherController;
+use App\Http\Controllers\Finance\WorkerWithdrawalController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\MyStatementController;
 use App\Http\Controllers\Notification\NotificationDeviceController;
@@ -562,25 +563,25 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware("permission:{$module}.delete")->defaults('direction', $direction)->where($voucher);
     }
 
-    // مسحوبات العاملين: سند صرف نقدي متخصص بسطر حساب عامل واحد فقط.
-    // Worker withdrawals: a specialised cash payment with exactly one worker account line.
-    $workerVoucher = ['source' => 'cash', 'no' => '[0-9]+', 'year' => '[0-9]{4}'];
-    Route::get('/finance/sarf-workers', [VoucherController::class, 'index'])
-        ->middleware('permission:payments.view')->defaults('direction', 'payment')->defaults('worker_withdrawal', true);
-    Route::post('/finance/sarf-workers', [VoucherController::class, 'store'])
-        ->middleware('permission:payments.create')->defaults('direction', 'payment')->defaults('worker_withdrawal', true);
-    Route::post('/finance/sarf-workers/{source}/{no}/{year}/activity', [VoucherController::class, 'activity'])
-        ->middleware('permission:payments.print,payments.export')
-        ->defaults('direction', 'payment')->defaults('worker_withdrawal', true)->where($workerVoucher);
-    Route::get('/finance/sarf-workers/{source}/{no}/{year}', [VoucherController::class, 'show'])
-        ->middleware('permission:payments.view')
-        ->defaults('direction', 'payment')->defaults('worker_withdrawal', true)->where($workerVoucher);
-    Route::put('/finance/sarf-workers/{source}/{no}/{year}', [VoucherController::class, 'update'])
-        ->middleware('permission:payments.update')
-        ->defaults('direction', 'payment')->defaults('worker_withdrawal', true)->where($workerVoucher);
-    Route::delete('/finance/sarf-workers/{source}/{no}/{year}', [VoucherController::class, 'destroy'])
-        ->middleware('permission:payments.delete')
-        ->defaults('direction', 'payment')->defaults('worker_withdrawal', true)->where($workerVoucher);
+    // مسحوبات العاملين: قسم مستقل مبني على PAYABLE_DOC و PAYABLED_DOC فقط (نقدي).
+    // Worker withdrawals: independent module backed solely by PAYABLE_DOC & PAYABLED_DOC (cash-only).
+    $workerKey = ['no' => '[0-9]+', 'year' => '[0-9]{4}'];
+    Route::get('/finance/worker-withdrawals', [WorkerWithdrawalController::class, 'index'])
+        ->middleware('permission:worker_withdrawals.view');
+    Route::post('/finance/worker-withdrawals', [WorkerWithdrawalController::class, 'store'])
+        ->middleware('permission:worker_withdrawals.create');
+    Route::post('/finance/worker-withdrawals/{no}/{year}/activity', [WorkerWithdrawalController::class, 'activity'])
+        ->middleware('permission:worker_withdrawals.print,worker_withdrawals.export')
+        ->where($workerKey);
+    Route::get('/finance/worker-withdrawals/{no}/{year}', [WorkerWithdrawalController::class, 'show'])
+        ->middleware('permission:worker_withdrawals.view')
+        ->where($workerKey);
+    Route::put('/finance/worker-withdrawals/{no}/{year}', [WorkerWithdrawalController::class, 'update'])
+        ->middleware('permission:worker_withdrawals.update')
+        ->where($workerKey);
+    Route::delete('/finance/worker-withdrawals/{no}/{year}', [WorkerWithdrawalController::class, 'destroy'])
+        ->middleware('permission:worker_withdrawals.delete')
+        ->where($workerKey);
 });
 
 // ============================================================
