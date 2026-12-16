@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
-use App\Support\ArabicTafkeet;
+use App\Support\Finance\ArabicTafkeet;
 use App\Support\Finance\EntryAudit;
 use App\Support\Finance\EntryLedger;
 use App\Support\Finance\FinancePolicy;
@@ -177,6 +177,23 @@ class WorkerWithdrawalController extends FinanceBaseController
             $curNo = (int) ($this->int($r, 'CURR_ID') ?? FinancePolicy::LOCAL_CURRENCY);
             $amount = round((float) ($this->num($r, 'TOTAL') ?? 0), 2);
             $names = EntryLedger::currencyNames();
+            $boxId = $this->int($r, 'BOX_ID');
+            $boxName = $this->str($r, 'BOX');
+            $workerAccNo = $this->int($r, 'WORKER_ACC_NO');
+            $workerName = $this->str($r, 'WORKER_NAME');
+            $details = $this->str($r, 'DECLARATION');
+
+            $voucherLines = [];
+            if ($workerAccNo !== null) {
+                $voucherLines[] = [
+                    'acc_no' => $workerAccNo,
+                    'acc_name' => $workerName,
+                    'amount' => $amount,
+                    'sub_details' => $details,
+                    'cur_no' => $curNo,
+                    'cur_name' => $names[$curNo] ?? null,
+                ];
+            }
 
             return $this->ok('تم جلب المسحوبة / Worker withdrawal retrieved', [
                 'direction' => 'payment',
@@ -184,20 +201,29 @@ class WorkerWithdrawalController extends FinanceBaseController
                 'no' => $this->int($r, 'PAYM_ID'),
                 'year' => $this->int($r, 'YEAR'),
                 'date' => $this->str($r, 'PAY_DATE_ISO'),
-                'acc_no' => $this->int($r, 'WORKER_ACC_NO'),
-                'acc_name' => $this->str($r, 'WORKER_NAME'),
+                'acc_no' => $workerAccNo,
+                'acc_name' => $workerName,
                 'amount' => $amount,
                 'cur_no' => $curNo,
                 'cur_name' => $names[$curNo] ?? null,
                 'cur_price' => (float) ($this->num($r, 'CURR_PRICE') ?? 1.0),
-                'details' => $this->str($r, 'DECLARATION'),
+                'details' => $details,
                 'entry_no' => $entryNo,
-                'box_acc_no' => $this->int($r, 'BOX_ID'),
-                'box_name' => $this->str($r, 'BOX'),
+                'box_acc_no' => $boxId,
+                'box_name' => $boxName,
+                'box' => $boxId !== null ? [
+                    'acc_no' => $boxId,
+                    'acc_name' => $boxName,
+                    'cur_no' => $curNo,
+                ] : null,
+                'voucher_lines' => $voucherLines,
                 'editable' => ((int) ($this->int($r, 'POSTED') ?? 0)) === 0,
                 'created_by_name' => $this->str($r, 'CREATED_BY_NAME'),
-                'amount_words' => ArabicTafkeet::spell($amount, $curNo),
-                'entry_lines' => $lines,
+                'amount_words' => ArabicTafkeet::forCurrency((float) $amount, $curNo),
+                'entry' => [
+                    'entry_no' => $entryNo,
+                    'lines' => $lines,
+                ],
             ]);
         } catch (\Throwable $e) {
             return $this->errorResponse('خطأ في جلب المسحوبة / Failed to retrieve worker withdrawal', $e);
@@ -336,6 +362,7 @@ class WorkerWithdrawalController extends FinanceBaseController
         $date = app(SessionPolicy::class)->dbNow()->format('Y-m-d');
         $validator = Validator::make($request->all(), [
             'details' => 'required|string|max:500',
+            'notes' => 'nullable|string|max:500',
             'box_acc_no' => 'required|integer|min:1',
             'lines' => 'required|array|min:1|max:1',
             'lines.*.acc_no' => 'required|integer|min:1',
@@ -406,9 +433,12 @@ class WorkerWithdrawalController extends FinanceBaseController
         $details = (string) $data['details'];
         $subDetails = (string) ($line['sub_details'] ?? $details);
 
+        $seqPrice = $rate['seq'] ?? null;
+
         return [
             'date' => $date,
             'details' => $details,
+            'notes' => (string) ($data['notes'] ?? 'سلف العاملين'),
             'box_acc_no' => $boxAcc,
             'box_name' => $accounts[$boxAcc]['acc_name'],
             'acc_no' => $workerAcc,
@@ -421,9 +451,10 @@ class WorkerWithdrawalController extends FinanceBaseController
                     'acc_name' => $accounts[$workerAcc]['acc_name'],
                     'debit' => $localAmount,
                     'credit' => 0.0,
-                    'details' => $subDetails,
+                    'sub_details' => $subDetails,
                     'cur_no' => $curNo,
                     'price' => $price,
+                    'seq_price' => $seqPrice,
                     'amount' => $amount,
                     'debit_cur' => $amount,
                     'credit_cur' => 0.0,
@@ -433,10 +464,11 @@ class WorkerWithdrawalController extends FinanceBaseController
                     'acc_name' => $accounts[$boxAcc]['acc_name'],
                     'debit' => 0.0,
                     'credit' => $localAmount,
-                    'details' => $details,
+                    'sub_details' => $details,
                     'cur_no' => $curNo,
                     'price' => $price,
-                    'amount' => $amount,
+                    'seq_price' => $seqPrice,
+                    'amount' => -$amount,
                     'debit_cur' => 0.0,
                     'credit_cur' => $amount,
                 ],

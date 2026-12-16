@@ -29,25 +29,29 @@ final class PayableDocumentWriter
         $total = (float) ($payload['total'] ?? 0);
         $payType = EntryLedger::arabic('نقد');
         $details = EntryLedger::arabic((string) ($payload['details'] ?? ''));
-        $encodedBox = EntryLedger::arabic($boxName);
+        $notes = EntryLedger::arabic((string) ($payload['notes'] ?? 'سلف العاملين'));
+        $bplus = EntryLedger::arabic('سحبيات');
 
-        $costRow = $conn->selectOne(
-            'SELECT NVL(u.COSTCN_ID, b.COSTCN_ID) AS COST_ID
+        $boxRow = $conn->selectOne(
+            'SELECT b.B_NAME, NVL(u.COSTCN_ID, b.COSTCN_ID) AS COST_ID
                FROM ACCOUNTS.BOX_USR u
                JOIN ACCOUNTS.BANK_BOX b ON b.B_ID = u.BOX_ID
               WHERE u.USRID = :user_id AND b.ACC_ID = :acc_id AND NVL(u.ACTIVE, 1) = 1 AND ROWNUM = 1',
             ['user_id' => $userId, 'acc_id' => (int) $payload['box_acc_no']]
         );
-        $costId = $costRow === null ? null : ((array) $costRow)['COST_ID'] ?? ((array) $costRow)['cost_id'] ?? null;
+        $boxArr = $boxRow === null ? [] : (array) $boxRow;
+        $costId = $boxArr['COST_ID'] ?? $boxArr['cost_id'] ?? null;
+        $rawBoxName = $boxArr['B_NAME'] ?? $boxArr['b_name'] ?? null;
+        $encodedBox = is_string($rawBoxName) && $rawBoxName !== '' ? $rawBoxName : EntryLedger::arabic($boxName);
 
         $conn->insert(
             "INSERT INTO ACCOUNTS.PAYABLE_DOC (
                 PAYM_ID, DOC_NO, PAY_DATE, BOX, BOX_ID, TOTAL, SUM_T, TOTAL_B,
-                DECLARATION, PAY_TYP, CURR_ID, CURR_PRICE, BCURR_ID, BCURR_PRICE,
+                DECLARATION, NOTES, BPLUS, PAY_TYP, CURR_ID, CURR_PRICE, BCURR_ID, BCURR_PRICE,
                 COSTID, POSTED, GLH_ID, YEAR, USR_C, USR_CDATE
             ) VALUES (
                 :paym_id, :doc_no, TO_DATE(:pay_date, 'YYYY-MM-DD'), :box_name, :box_id, :total, :sum_t, 0,
-                :declaration, :pay_typ, :curr_id, :curr_price, :bcurr_id, :bcurr_price,
+                :declaration, :notes, :bplus, :pay_typ, :curr_id, :curr_price, :bcurr_id, :bcurr_price,
                 :cost_id, 0, :glh_id, :yr, :usr_c, TRUNC(SYSDATE)
             )",
             [
@@ -59,6 +63,8 @@ final class PayableDocumentWriter
                 'total' => $total,
                 'sum_t' => $total,
                 'declaration' => $details,
+                'notes' => $notes,
+                'bplus' => $bplus,
                 'pay_typ' => $payType,
                 'curr_id' => $curNo,
                 'curr_price' => $price,
@@ -139,6 +145,17 @@ final class PayableDocumentWriter
         $price = (float) ($payload['price'] ?? 1.0);
         $total = (float) ($payload['total'] ?? 0);
 
+        $boxRow = $conn->selectOne(
+            'SELECT b.B_NAME
+               FROM ACCOUNTS.BOX_USR u
+               JOIN ACCOUNTS.BANK_BOX b ON b.B_ID = u.BOX_ID
+              WHERE u.USRID = :user_id AND b.ACC_ID = :acc_id AND NVL(u.ACTIVE, 1) = 1 AND ROWNUM = 1',
+            ['user_id' => $userId, 'acc_id' => (int) $payload['box_acc_no']]
+        );
+        $boxArr = $boxRow === null ? [] : (array) $boxRow;
+        $rawBoxName = $boxArr['B_NAME'] ?? $boxArr['b_name'] ?? null;
+        $encodedBox = is_string($rawBoxName) && $rawBoxName !== '' ? $rawBoxName : EntryLedger::arabic($boxName);
+
         $conn->update(
             "UPDATE ACCOUNTS.PAYABLE_DOC
                 SET PAY_DATE = TO_DATE(:pay_date, 'YYYY-MM-DD'),
@@ -147,6 +164,8 @@ final class PayableDocumentWriter
                     TOTAL = :total,
                     SUM_T = :sum_t,
                     DECLARATION = :declaration,
+                    NOTES = :notes,
+                    BPLUS = :bplus,
                     CURR_ID = :curr_id,
                     CURR_PRICE = :curr_price,
                     BCURR_ID = :bcurr_id,
@@ -156,11 +175,13 @@ final class PayableDocumentWriter
               WHERE PAYM_ID = :paym_id",
             [
                 'pay_date' => (string) $payload['date'],
-                'box_name' => EntryLedger::arabic($boxName),
+                'box_name' => $encodedBox,
                 'box_id' => (int) $payload['box_acc_no'],
                 'total' => $total,
                 'sum_t' => $total,
                 'declaration' => EntryLedger::arabic((string) ($payload['details'] ?? '')),
+                'notes' => EntryLedger::arabic((string) ($payload['notes'] ?? 'سلف العاملين')),
+                'bplus' => EntryLedger::arabic('سحبيات'),
                 'curr_id' => $curNo,
                 'curr_price' => $price,
                 'bcurr_id' => $curNo,

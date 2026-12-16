@@ -257,8 +257,7 @@ final class ProductionLineWriter
                             CUT_QTY = QTY,                            
                             UPDATED_BY_NAME = :user_name
                       WHERE OHDID = :ohdid AND ORDSDID = 1',
-                    [
-                        'dat' => $date,
+                    [                        
                         'cutter_no' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
