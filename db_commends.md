@@ -313,3 +313,54 @@ SELECT NVL(DBMS_TRANSACTION.LOCAL_TRANSACTION_ID,'NONE') FROM DUAL;   -- NONE �
 - لا `UPDATE` ولا `DELETE` على أي صف قائم؛ العدد من 22 إلى 24 صفاً.
 - لا أعمدة جديدة ولا جدول جديد — `APP_SETTINGS` key-value كما هو.
 - الملف المكافئ للتكرار لاحقاً: `kyApp_API/database/oracle/05_app_settings_company_en.sql`.
+
+## 2026-12-15 — أعمدة التعرّف على الطلب المكرر على APP_USER_ACTIVITY (سكربت 18)
+
+**الغرض**: خطة معالجة تكرار فاتورة التفصيل v2 — حارس Idempotency بلا جدول جديد: صف الحماية
+يُكتب داخل معاملة الحفظ نفسها على `APP_USER_ACTIVITY`، والفهرس الفريد على
+`CLIENT_REQUEST_ID` هو الضمانة القاطعة (إدراج متعارض ⇒ `ORA-00001` ⇒ تراجع المعاملة الثانية كاملة).
+
+**التنفيذ** (عبر MCP oracle، كلها نجحت ولا كائن غير صالح):
+
+```sql
+ALTER TABLE ACCOUNTS.APP_USER_ACTIVITY ADD (
+  CLIENT_REQUEST_ID VARCHAR2(64 BYTE) NULL,
+  DEVICE_ID         NUMBER(10)        NULL,
+  RESULT_MSG        VARCHAR2(2000 BYTE) NULL);
+
+CREATE UNIQUE INDEX ACCOUNTS.IX_APP_USER_ACTIVITY_REQID
+    ON ACCOUNTS.APP_USER_ACTIVITY (CLIENT_REQUEST_ID);
+
+CREATE INDEX ACCOUNTS.IX_APP_USER_ACTIVITY_DEVICE
+    ON ACCOUNTS.APP_USER_ACTIVITY (DEVICE_ID, CREATED_ON);
+
+ALTER TABLE ACCOUNTS.APP_USER_ACTIVITY ADD CONSTRAINT FK_APP_USER_ACT_DEVICE
+    FOREIGN KEY (DEVICE_ID) REFERENCES ACCOUNTS.APP_USER_DEVICES (DEVICE_ID)
+    ON DELETE SET NULL;
+
+COMMENT ON COLUMN ACCOUNTS.APP_USER_ACTIVITY.CLIENT_REQUEST_ID IS
+  'Idempotency key (UUID) sent by the client; unique index = the duplicate-write guard';
+COMMENT ON COLUMN ACCOUNTS.APP_USER_ACTIVITY.DEVICE_ID IS
+  'FK to APP_USER_DEVICES.DEVICE_ID resolved from the X-Device-Id header; ON DELETE SET NULL';
+COMMENT ON COLUMN ACCOUNTS.APP_USER_ACTIVITY.RESULT_MSG IS
+  'Compact JSON of the committed result, or the reference failure message (CP1256 bytes)';
+```
+
+**التحقق**:
+
+```sql
+SELECT object_name, object_type, status FROM all_objects
+ WHERE owner = 'ACCOUNTS'
+   AND object_name IN ('IX_APP_USER_ACTIVITY_REQID', 'IX_APP_USER_ACTIVITY_DEVICE');
+-- كلا الفهرسين VALID
+SELECT constraint_name, constraint_type, status, delete_rule FROM all_constraints
+ WHERE owner = 'ACCOUNTS' AND constraint_name = 'FK_APP_USER_ACT_DEVICE';
+-- FK_APP_USER_ACT_DEVICE  R  ENABLED  SET NULL
+```
+
+**ملاحظات**:
+- الفهرس الفريد يسمح بصفوف `NULL` متعددة (Oracle 11g) ⇒ سجلات التدقيق العادية بلا معرّف
+  لا تتعارض مع الحارس — الجدول الواحد للتدقيق والحماية معاً.
+- قيد FK على `DEVICE_ID` بطلب المستخدم الحرفي («ربطاً منطقياً بقيد FK»)، مع `ON DELETE SET NULL`
+  حتى لا يمنع حذف جهاز من محو تدقيق نشاطه، و`NULL` مسموحة (طلبات بلا جهاز مسجّل).
+- سكربت التراجع كتعليقات ختامية في `kyApp_API/database/oracle/18_request_dedup.sql`.

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Tailoring;
 use App\Http\Controllers\Controller;
 use App\Support\ActivityLogger;
 use App\Support\ArabicEncoding;
+use App\Support\RequestDedup;
 use App\Support\Tailoring\ClothConsumption;
 use App\Support\Tailoring\ClothPricing;
 use App\Support\Tailoring\DefaultMeasurements;
@@ -249,6 +250,24 @@ class TailoringCreateController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        // 1) معرّف الطلب — غيابه يعني المسار القديم كاملاً بلا حماية (توافق خلفي)
+        // 1) The request id — its absence means the full legacy path with no guard (backward compatible).
+        $requestId = RequestDedup::resolve($request);
+        $userId = (int) $request->user()?->getAuthIdentifier();
+        $deviceId = RequestDedup::deviceIdOf($request, $userId);
+
+        // 2) فحص قراءة سريع — أغلب الإعادات تنتهي هنا بلا أي كتابة (تسريع لا ضمانة؛
+        //    الضمانة هي الفهرس الفريد داخل المعاملة)
+        // 2) The fast read check — most resends end here with no write at all (an
+        //    accelerator, not the guarantee; the guarantee is the unique index in-transaction).
+        if ($requestId !== null) {
+            $existing = RequestDedup::findByRequestId($requestId);
+
+            if ($existing !== null) {
+                return RequestDedup::duplicateResponse($existing);
+            }
+        }
+
         $payload = $this->prepareWritePayload($request, true);
 
         if ($payload instanceof JsonResponse) {
@@ -257,23 +276,20 @@ class TailoringCreateController extends Controller
 
         try {
             $result = $this->withNumberRetry(fn (): array => DB::connection('oracle')->transaction(
-                fn (): array => $this->createBill($payload, $request)
+                fn (): array => $this->createBill($payload, $request, $userId, $requestId, $deviceId)
             ));
 
-            // التدقيق بعد نجاح المعاملة فقط، وفشله لا يُفشل الطلب
-            // Audit only after a successful transaction; its failure never fails the request.
-            $this->logActivity($request, 'tailoring.invoice_created', [
-                'entity_type' => 'cutting_bill',
-                'entity_id' => $result['bill_no'].'/'.$result['year'],
-                'description_ar' => 'إنشاء فاتورة تفصيل رقم '.$result['manual_bill_no']
-                    .' — عميل '.$result['cust_name'].' إجمالي '.$result['total'].' عدد '.$result['pieces_count'],
-            ]);
-
+            // صف «النجاح الرسمي» صار داخل المعاملة (صف الحماية نفسه) — هنا تبقى
+            // تفاصيل التدقيق اللاحقة فقط، وفشلها لا يُفشل الطلب.
+            // The "official success" row now lives inside the transaction (the guard row
+            // itself) — only post-commit audit detail stays here, and its failure never fails the request.
             if ($result['customer_created'] === true) {
                 $this->logActivity($request, 'tailoring.customer_created', [
                     'entity_type' => 'customer',
                     'entity_id' => (string) $result['cust_no'],
                     'description_ar' => 'إنشاء عميل جديد من فاتورة التفصيل: '.$result['cust_name'],
+                    'client_request_id' => $requestId,
+                    'device_id' => $deviceId,
                 ]);
             }
 
@@ -282,16 +298,83 @@ class TailoringCreateController extends Controller
                 'message' => 'تم إنشاء فاتورة التفصيل بنجاح / Cutting bill created',
                 'data' => $result,
             ], 201);
+        } catch (QueryException $e) {
+            // 5) سباق المعرّف المكرر: المعاملة الثانية تراجعت بالكامل بـ ORA-00001 من
+            //    فهرس الحارس، ونعيد نتيجة المحاولة الأولى الملتزمة — لا تكرار ولا فشل.
+            // 5) The duplicate-id race: the second transaction rolled back entirely via
+            //    ORA-00001 from the guard index; the first attempt's committed result is returned.
+            if ($requestId !== null && RequestDedup::isGuardDuplicate($e)) {
+                $existing = RequestDedup::findByRequestId($requestId);
+
+                if ($existing !== null) {
+                    return RequestDedup::duplicateResponse($existing);
+                }
+
+                // المعرّف قيد الحفظ الآن بمعاملة موازية — لا نعيد الإرسال ولا نفشل بصمت
+                // The id is mid-save in a parallel transaction — neither resend nor silent failure.
+                return response()->json([
+                    'success' => false,
+                    'message' => 'الطلب قيد الحفظ أو حُفظ للتو — تحقق من الحالة قبل إعادة الإرسال'
+                        .' / The request is mid-save or just committed — check its status before resending',
+                    'meta' => ['client_request_id' => $requestId, 'committed' => 'unknown'],
+                ], 409);
+            }
+
+            $this->logActivity($request, 'tailoring.invoice_create_failed', [
+                'entity_type' => 'cutting_bill',
+                'entity_id' => 'failed',
+                'description_ar' => 'فشل إنشاء فاتورة تفصيل: '.mb_substr($e->getMessage(), 0, 180),
+                'status' => 'failed',
+                'client_request_id' => $requestId,
+                'device_id' => $deviceId,
+                'result_msg' => mb_substr($e->getMessage(), 0, 300),
+            ]);
+
+            return $this->errorResponse('خطأ في إنشاء فاتورة التفصيل / Failed to create the cutting bill', $e);
         } catch (Throwable $e) {
             $this->logActivity($request, 'tailoring.invoice_create_failed', [
                 'entity_type' => 'cutting_bill',
                 'entity_id' => 'failed',
                 'description_ar' => 'فشل إنشاء فاتورة تفصيل: '.mb_substr($e->getMessage(), 0, 180),
                 'status' => 'failed',
+                'client_request_id' => $requestId,
+                'device_id' => $deviceId,
+                'result_msg' => mb_substr($e->getMessage(), 0, 300),
             ]);
 
             return $this->errorResponse('خطأ في إنشاء فاتورة التفصيل / Failed to create the cutting bill', $e);
         }
+    }
+
+    /**
+     * نقطة الحالة — نهاية الغموض للعميل: بنفس المعرّف، ملتزمة أم لا
+     * The status endpoint — the client's end of ambiguity: committed with this id or not.
+     */
+    public function status(Request $request, string $clientRequestId): JsonResponse
+    {
+        $id = preg_replace('/[^A-Za-z0-9._-]/', '', $clientRequestId);
+
+        if ($id === '' || $id === false || strlen($id) > 64) {
+            return response()->json([
+                'success' => false,
+                'message' => 'معرّف الطلب غير صالح / The request id is invalid',
+            ], 422);
+        }
+
+        $userId = (int) $request->user()?->getAuthIdentifier();
+        $state = RequestDedup::statusOf($id, $userId);
+
+        return response()->json([
+            'success' => true,
+            'committed' => $state['committed'],
+            'duplicate' => $state['duplicate'],
+            'message' => $state['committed']
+                ? 'الفاتورة محفوظة وملتزمة / The bill is committed'
+                : 'لا يوجد حفظ ملتزم بهذا المعرّف — إعادة الإرسال آمنة'
+                    .' / No committed save with this id — resending is safe',
+            'data' => $state['data'],
+            'meta' => ['committed_on' => $state['committed_on']],
+        ], 200);
     }
 
     /**
@@ -301,7 +384,7 @@ class TailoringCreateController extends Controller
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function createBill(array $payload, Request $request): array
+    private function createBill(array $payload, Request $request, int $userId, ?string $requestId, ?int $deviceId): array
     {
         $this->materializePreparedPayload($payload);
 
@@ -540,7 +623,7 @@ class TailoringCreateController extends Controller
             ]);
         }
 
-        return [
+        $result = [
             'bill_no' => $billNo,
             'year' => $year,
             'manual_bill_no' => $manualNo,
@@ -555,6 +638,31 @@ class TailoringCreateController extends Controller
             'cust_name' => $customer['cust_name'],
             'customer_created' => $payload['customer_created'],
         ];
+
+        // 7) صف الحماية داخل المعاملة — آخر خطوة قبل الالتزام: النتيجة وصف الحماية
+        //    ينجحان معاً أو يفشلان معاً (ذرّية كاملة). إدراج متعارض يرمي ORA-00001
+        //    من IX_APP_USER_ACTIVITY_REQID فتراجع المعاملة كاملة قبل أن تلمس أي جدول.
+        // 7) The guard row inside the transaction — the last step before commit: the
+        //    result and the guard row succeed or fail together (full atomicity). A
+        //    conflicting insert throws ORA-00001 from the guard index, rolling everything back.
+        if ($requestId !== null) {
+            RequestDedup::guardInsert(
+                $userId,
+                'tailoring.create.bills',
+                $requestId,
+                $deviceId,
+                json_encode($result, JSON_UNESCAPED_UNICODE),
+                [
+                    'module_code' => 'tailoring',
+                    'entity_type' => 'cutting_bill',
+                    'entity_id' => $billNo.'/'.$year,
+                    'description_ar' => 'إنشاء فاتورة تفصيل رقم '.$manualNo
+                        .' — عميل '.$result['cust_name'].' إجمالي '.$total.' عدد '.$piecesCount,
+                ]
+            );
+        }
+
+        return $result;
     }
 
     /**
@@ -1334,6 +1442,12 @@ class TailoringCreateController extends Controller
             try {
                 return $operation();
             } catch (QueryException $e) {
+                // تعارض حارس التكرار ليس سباقاً رقمياً — إعادة المحاولة تعيد رميه حتماً
+                // A dedup-guard conflict is not a numbering race — retrying rethrows it for sure.
+                if (RequestDedup::isGuardDuplicate($e)) {
+                    throw $e;
+                }
+
                 $unique = (int) ($e->errorInfo[1] ?? 0) === 1 || str_contains($e->getMessage(), 'ORA-00001');
 
                 if (! $unique || $attempt >= TailoringPolicy::NUMBER_RETRIES) {

@@ -342,6 +342,9 @@ Route::middleware('auth:sanctum')->group(function () {
         ->where(['sanfNo' => '[0-9]+']);
     Route::post('/tailoring/create/quote', [TailoringCreateController::class, 'quote'])
         ->middleware('permission:tailoring.create,tailoring.update');
+    Route::get('/tailoring/create/bills/status/{clientRequestId}', [TailoringCreateController::class, 'status'])
+        ->middleware('permission:tailoring.create')
+        ->where('clientRequestId', '[A-Za-z0-9._-]{1,64}');
     Route::post('/tailoring/create/bills', [TailoringCreateController::class, 'store'])
         ->middleware('permission:tailoring.create');
 });

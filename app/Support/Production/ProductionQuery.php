@@ -111,6 +111,7 @@ final class ProductionQuery
 
         $where = ' FROM ACCOUNTS.SALES_BILL sb
                    JOIN ACCOUNTS.MULTI_CLOTHS mc ON mc.OHID = sb.OHID
+                   LEFT JOIN ACCOUNTS.ORDSTATE os ON os.ORDSID = sb.ORDSID
                   WHERE NVL(mc.F_CANCEL, 0) = 0
                     AND NVL(sb.HANDING_DONE, 0) <> 1';
 
@@ -165,7 +166,8 @@ final class ProductionQuery
                           TO_CHAR(sb.DAT, \'YYYY-MM-DD\') AS DAT_ISO,
                           TO_CHAR(sb.DAT, \'DD/MM/YYYY\') AS DAT_TXT,
                           sb.CUST_NO, sb.CUST_NAME, sb.TEL_NO1, sb.BENEFICIARY_NAME,
-                          sb.GROUP_NO, sb.BILLS_KINDS, sb.ORDSID, sb.BILL_TYPE,
+                          sb.GROUP_NO, sb.BILLS_KINDS, sb.ORDSID, MAX(os.ORDSNAME) AS ORDSNAME, sb.BILL_TYPE,
+                          MAX(NVL(sb.URGENT, 0)) AS URGENT,
                           NVL(sb.TOTAL, 0) AS TOTAL, NVL(sb.NET, 0) AS NET,
                           NVL(sb.AMOUNT_PAID, 0) AS AMOUNT_PAID,
                           COUNT(*) AS PIECES,
@@ -173,7 +175,7 @@ final class ProductionQuery
                           SUM(CASE WHEN NVL(mc.GABZOR_HAND, 0) = 1 THEN 1 ELSE 0 END) AS GABZOR_COUNT,
                           SUM(CASE WHEN NVL(mc.TATRYZ_IN, 0) = 1 THEN 1 ELSE 0 END) AS TATRYZ_COUNT';
 
-        $order = 'sb.DAT '.$sort.', sb.BILL_NO '.$sort;
+        $order = 'CASE WHEN MAX(NVL(sb.URGENT, 0)) = 1 THEN 0 ELSE 1 END ASC, sb.DAT '.$sort.', sb.BILL_NO '.$sort;
 
         return $this->page($select, $where, $binds, $order, $page, $limit);
     }

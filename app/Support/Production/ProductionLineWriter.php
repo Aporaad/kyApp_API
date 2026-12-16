@@ -251,24 +251,15 @@ final class ProductionLineWriter
 
                 $affected = $conn->update(
                     'UPDATE ACCOUNTS.MULTI_CLOTHS
-                        SET ORDSDID = 2,
-                            CUTTING_DONE = 1,
-                            CUTTING_DATE = TO_DATE(:dat, \'YYYY-MM-DD\'),
+                        SET ORDSDID = 2,                                                        
                             TIME1 = TO_CHAR(SYSDATE, \'HH24:MI\'),
-                            CUTTER_NO1 = :cutter_id,
-                            CUT_QTY = QTY,
-                            CUTTER_PCS_PRICE1 = NVL(CUTTER_PCS_PRICE1,
-                                (SELECT MAX(cd.PIECE_PRICE)
-                                   FROM ACCOUNTS.CUTTER_DETAILS cd, ACCOUNTS.SALES_BILL sb
-                                  WHERE cd.CUTTER_NO = :cutter_price
-                                    AND cd.STYLE_NO = MULTI_CLOTHS.SHAPE_STYLE_NO
-                                    AND cd.CUST_GROUP_ID = sb.GROUP_NO
-                                    AND sb.OHID = MULTI_CLOTHS.OHID)),
+                            CUTTER_NO1 = :cutter_no,
+                            CUT_QTY = QTY,                            
                             UPDATED_BY_NAME = :user_name
                       WHERE OHDID = :ohdid AND ORDSDID = 1',
                     [
                         'dat' => $date,
-                        'cutter_price' => $cutterNo,
+                        'cutter_no' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
                     ]
@@ -418,7 +409,7 @@ final class ProductionLineWriter
                             CUTTER_PCS_PRICE1 = NVL(CUTTER_PCS_PRICE1,
                                 (SELECT MAX(cd.PIECE_PRICE)
                                    FROM ACCOUNTS.CUTTER_DETAILS cd, ACCOUNTS.SALES_BILL sb
-                                  WHERE cd.CUTTER_NO = :cutter_price
+                                  WHERE cd.CUTTER_NO = :cutter_no
                                     AND cd.STYLE_NO = MULTI_CLOTHS.SHAPE_STYLE_NO
                                     AND cd.CUST_GROUP_ID = sb.GROUP_NO
                                     AND sb.OHID = MULTI_CLOTHS.OHID)),
@@ -426,7 +417,7 @@ final class ProductionLineWriter
                       WHERE OHDID = :ohdid AND ORDSDID = 2',
                     [
                         'dat' => $date,
-                        'cutter_price' => $cutterNo,
+                        'cutter_no' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
                     ]

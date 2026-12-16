@@ -31,7 +31,10 @@ class ActivityLogger
      *     status?: string,
      *     platform?: string|null,
      *     ip?: string|null,
-     *     user_agent?: string|null
+     *     user_agent?: string|null,
+     *     client_request_id?: string|null,
+     *     device_id?: int|null,
+     *     result_msg?: string|null
      * } $context
      */
     public function record(string $actionCode, array $context = [], ?Request $request = null): void
@@ -42,10 +45,12 @@ class ActivityLogger
             DB::connection('oracle')->insert(
                 'INSERT INTO ACCOUNTS.APP_USER_ACTIVITY
                     (USER_ID, TARGET_USER_ID, ACTION_CODE, MODULE_CODE, ENTITY_TYPE, ENTITY_ID,
-                     DESCRIPTION_AR, STATUS, IP_ADDRESS, USER_AGENT, PLATFORM, CREATED_ON)
+                     DESCRIPTION_AR, STATUS, IP_ADDRESS, USER_AGENT, PLATFORM, CREATED_ON,
+                     CLIENT_REQUEST_ID, DEVICE_ID, RESULT_MSG)
                  VALUES
                     (:user_id, :target_user_id, :action_code, :module_code, :entity_type, :entity_id,
-                     :description_ar, :status, :ip, :user_agent, :platform, SYSDATE)',
+                     :description_ar, :status, :ip, :user_agent, :platform, SYSDATE,
+                     :client_request_id, :device_id, :result_msg)',
                 [
                     'user_id' => $this->nullableInt($context['user_id'] ?? null),
                     'target_user_id' => $this->nullableInt($context['target_user_id'] ?? null),
@@ -63,6 +68,14 @@ class ActivityLogger
                     'ip' => $this->ipOf($context, $request),
                     'user_agent' => $this->truncate($this->userAgentOf($context, $request), 200),
                     'platform' => $this->truncate($context['platform'] ?? null, 20),
+                    // أعمدة التعرّف على الطلب المكرر (سكربت 18) — اختيارية في كل التسجيلات
+                    // The request-dedup columns (script 18) — optional in every logging path.
+                    'client_request_id' => $this->truncate($context['client_request_id'] ?? null, 64),
+                    'device_id' => $this->nullableInt($context['device_id'] ?? null),
+                    'result_msg' => $this->truncate(
+                        ArabicEncoding::toOracleSearchChars($context['result_msg'] ?? null),
+                        2000
+                    ),
                 ]
             );
         } catch (Throwable $e) {
