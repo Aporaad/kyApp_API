@@ -27,8 +27,8 @@ final class ProductionQuery
         sb.LAST_UPDATED_BY_NAME, sb.LAST_UPDATED_ON';
 
     /**
-     * عدادات الأقسام الثلاثة المنفّذة — استعلامات صغيرة منفصلة أوضح من تجميع شرطي هش
-     * The three implemented section counts — separate small queries beat a fragile conditional sum.
+     * عدادات الأقسام المنفّذة — التحويل يشارك عدد القطع الموجودة حالياً لدى القصاصين
+     * Implemented station counts — cutter transfer shares the current at-cutters count.
      *
      * @return array<string, array{pieces: int, invoices: int}>
      */
@@ -81,6 +81,10 @@ final class ProductionQuery
                 'invoices' => (int) ($toCut['INVOICES'] ?? $toCut['invoices'] ?? 0),
             ],
             ProductionPolicy::SECTION_FROM_CUT => [
+                'pieces' => (int) ($fromCut['PIECES'] ?? $fromCut['pieces'] ?? 0),
+                'invoices' => (int) ($fromCut['INVOICES'] ?? $fromCut['invoices'] ?? 0),
+            ],
+            'cut_transfer' => [
                 'pieces' => (int) ($fromCut['PIECES'] ?? $fromCut['pieces'] ?? 0),
                 'invoices' => (int) ($fromCut['INVOICES'] ?? $fromCut['invoices'] ?? 0),
             ],
@@ -439,6 +443,9 @@ final class ProductionQuery
                     mc.CONSUMED_CLOTH_QTY_YARDS AS YARDS,
                     mc.QTY,
                     sb.MANUAL_BILL_NO, sb.CUST_NAME,
+                    sb.BILLS_KINDS, sb.GROUP_NO, ca.GROUP_ID AS CUSTOMER_GROUP_ID,
+                    NVL(sb.URGENT, 0) AS URGENT,
+                    NVL(s.BENEFICIARYNAME, sb.BENEFICIARY_NAME) AS BENEFICIARY_NAME,
                     TO_CHAR(sb.DAT, \'YYYY-MM-DD\') AS DAT_ISO,
                     TO_CHAR(sb.DAT, \'DD/MM/YYYY\') AS DAT_TXT,
                     TO_CHAR(NVL(mc.CUTTING_DATE, ct.DDATE), \'YYYY-MM-DD\') AS DELIVERED_ISO,
@@ -448,6 +455,7 @@ final class ProductionQuery
                     TO_CHAR(ct.CANCEL_DATE, \'DD/MM/YYYY\') AS CANCEL_DATE_TXT
                FROM ACCOUNTS.MULTI_CLOTHS mc
                JOIN ACCOUNTS.SALES_BILL sb ON sb.OHID = mc.OHID
+               LEFT JOIN ACCOUNTS.CHART_ACC ca ON ca.ACC_NO = sb.ACC_NO
                LEFT JOIN ACCOUNTS.SALES_DETAILES_SHAPES s
                       ON s.OHID = mc.OHID AND s.SEQ_NO = mc.SEQ_NO
                LEFT JOIN (
@@ -461,7 +469,10 @@ final class ProductionQuery
               WHERE mc.ORDSDID = 2
                 AND mc.CUTTER_NO1 = :cutter_no
                 AND NVL(mc.F_CANCEL, 0) = 0
-              ORDER BY mc.OHDID, mc.SEQ_NO1',
+              ORDER BY CASE WHEN NVL(sb.URGENT, 0) = 1 THEN 0 ELSE 1 END ASC,
+                       sb.DAT ASC,
+                       mc.OHDID ASC,
+                       mc.SEQ_NO1 ASC',
             ['cutter_no' => $cutterNo]
         );
     }

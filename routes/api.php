@@ -21,6 +21,7 @@ use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\Production\ApprovalController;
 use App\Http\Controllers\Production\CutDeliveryController;
 use App\Http\Controllers\Production\CutReceiptController;
+use App\Http\Controllers\Production\CutTransferController;
 use App\Http\Controllers\Production\ProductionSummaryController;
 use App\Http\Controllers\Purchases\PurchaseInvoiceController;
 use App\Http\Controllers\Purchases\PurchaseReportController;
@@ -396,18 +397,32 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/invoices', [CutDeliveryController::class, 'invoices']);
         Route::get('/invoices/{ohid}/pieces', [CutDeliveryController::class, 'pieces'])
             ->where('ohid', '[0-9]+');
-        Route::get('/cutters', [CutDeliveryController::class, 'cutters']);
-        Route::get('/distributed', [CutDeliveryController::class, 'distributed']);
-        Route::get('/reports/det', [CutDeliveryController::class, 'reportDet']);
-        Route::get('/reports/un', [CutDeliveryController::class, 'reportUn']);
-        Route::get('/reports/qty', [CutDeliveryController::class, 'reportQty']);
         Route::post('/{billNo}/{year}/printed', [CutDeliveryController::class, 'printed'])
             ->where(['billNo' => '[0-9]+', 'year' => '[0-9]+']);
     });
+
+    // قراءة القصاصين والتوزيع والتقارير مشتركة بين شاشتي التسليم والتحويل.
+    // Cutter lists, distributions and reports are shared by delivery and transfer screens.
+    Route::get('/production/cut-delivery/cutters', [CutDeliveryController::class, 'cutters'])
+        ->middleware('permission:prod_to_cut.view,prod_cut_transfer.view');
+    Route::get('/production/cut-delivery/distributed', [CutDeliveryController::class, 'distributed'])
+        ->middleware('permission:prod_to_cut.view,prod_cut_transfer.view');
+    Route::get('/production/cut-delivery/reports/det', [CutDeliveryController::class, 'reportDet'])
+        ->middleware('permission:prod_to_cut.view,prod_cut_transfer.view');
+    Route::get('/production/cut-delivery/reports/un', [CutDeliveryController::class, 'reportUn'])
+        ->middleware('permission:prod_to_cut.view,prod_cut_transfer.view');
+    Route::get('/production/cut-delivery/reports/qty', [CutDeliveryController::class, 'reportQty'])
+        ->middleware('permission:prod_to_cut.view,prod_cut_transfer.view');
+
     Route::post('/production/cut-delivery/deliver', [CutDeliveryController::class, 'deliver'])
         ->middleware('permission:prod_to_cut.deliver');
     Route::post('/production/cut-delivery/undo', [CutDeliveryController::class, 'undo'])
         ->middleware('permission:prod_to_cut.undo');
+
+    // التحويل بين القصاصين — القراءة من /production/cut-delivery/distributed الموسّعة، والكتابة هنا
+    // Cut-to-cutter transfer — reads via the extended distributed endpoint, writes here.
+    Route::post('/production/cut-transfer/transfer', [CutTransferController::class, 'transfer'])
+        ->middleware('permission:prod_cut_transfer.transfer');
 
     Route::prefix('production/cut-receipt')->middleware('permission:prod_from_cut.view')->group(function () {
         Route::get('/cutters', [CutReceiptController::class, 'cutters']);

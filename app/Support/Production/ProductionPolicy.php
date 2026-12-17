@@ -101,7 +101,7 @@ final class ProductionPolicy
             'action_label' => 'تحويل المحدد',
             'from' => self::STATUS_AT_CUTTER,
             'to' => self::STATUS_AT_CUTTER,
-            'available' => false,
+            'available' => true,
         ],
         self::SECTION_TO_TAILOR => [
             'title' => 'التسليم إلى الخياطين',

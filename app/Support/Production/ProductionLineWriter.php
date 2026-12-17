@@ -257,7 +257,7 @@ final class ProductionLineWriter
                             CUT_QTY = QTY,                            
                             UPDATED_BY_NAME = :user_name
                       WHERE OHDID = :ohdid AND ORDSDID = 1',
-                    [                        
+                    [
                         'cutter_no' => $cutterNo,
                         'ohdid' => $ohdid,
                         'user_name' => $this->oracleText($userName, 20),
@@ -461,6 +461,191 @@ final class ProductionLineWriter
     }
 
     /**
+     * تحويل قطعة من قصاص إلى قصاص آخر — 2 ⇒ 2، حركة تسليم جديدة بلا إلغاء أي حركة قديمة.
+     * Transfer one piece from one cutter to another — 2 ⇒ 2, a fresh delivery movement;
+     * no old movement is ever cancelled or updated (the newest TR_INV_D_ID is the active one).
+     *
+     * النمط المثبت من القديم (1059 تحويلاً تاريخياً): يُكتب في MULTI_CLOTHS حقلان فقط
+     * CUTTER_NO_OLD + RESON_CHANG، ولا يُكتب CUT_TRANSFER_NO/DATE/CREATED_BY.
+     * The pattern measured from the legacy system (1059 historical transfers): only
+     * CUTTER_NO_OLD + RESON_CHANG are written; CUT_TRANSFER_NO/DATE/CREATED_BY stay NULL.
+     *
+     * @return array{document_no: int, ohdid: int, old_cutter_no: int, new_cutter_no: int}
+     */
+    public function transferToCutter(
+        int $ohdid,
+        int $newCutterNo,
+        string $reason,
+        ?int $userId,
+        ?string $userName,
+        ?Request $request
+    ): array {
+        $newCutter = $this->cutter($newCutterNo);
+        $conn = DB::connection('oracle');
+
+        $conn->beginTransaction();
+
+        try {
+            $this->lockNumbering();
+
+            $piece = (array) $conn->selectOne(
+                'SELECT mc.OHDID, mc.OHID, mc.BILL_NO, mc.YEAR, mc.SANF_NO, mc.SANF_DNO,
+                        mc.ORDSDID, mc.CUTTER_NO1,
+                        NVL(sb.BILLS_KINDS, 1) AS BILLS_KINDS
+                   FROM ACCOUNTS.MULTI_CLOTHS mc
+                   JOIN ACCOUNTS.SALES_BILL sb ON sb.OHID = mc.OHID
+                  WHERE mc.OHDID = :ohdid
+                    AND NVL(mc.F_CANCEL, 0) = 0',
+                ['ohdid' => $ohdid]
+            );
+
+            if ($piece === [] || $this->value($piece, 'OHDID') === null) {
+                throw new ProductionConflictException(
+                    'القطعة غير موجودة.',
+                    ['ohdid' => $ohdid]
+                );
+            }
+
+            if ((int) $this->value($piece, 'ORDSDID') !== ProductionPolicy::STATUS_AT_CUTTER) {
+                throw new ProductionConflictException(
+                    'القطعة لم تعد عند القصاص، حدّث القائمة.',
+                    ['ohdid' => $ohdid, 'expected' => ProductionPolicy::STATUS_AT_CUTTER]
+                );
+            }
+
+            $kinds = (int) $this->value($piece, 'BILLS_KINDS');
+
+            if (in_array($kinds, [2, 3, 4], true)) {
+                throw new ProductionConflictException(
+                    'الفاتورة موقوفة أو ملغية أو معلقة، لا يمكن تحويل قطعها.',
+                    ['ohdid' => $ohdid, 'bills_kinds' => $kinds]
+                );
+            }
+
+            $oldCutterNo = (int) $this->value($piece, 'CUTTER_NO1');
+
+            if ($oldCutterNo <= 0) {
+                throw new ProductionConflictException(
+                    'القطعة غير مرتبطة بقصاص، لا يمكن تحويلها.',
+                    ['ohdid' => $ohdid]
+                );
+            }
+
+            $oldCutter = $this->cutter($oldCutterNo);
+
+            if ($newCutterNo === $oldCutterNo) {
+                throw new \InvalidArgumentException('القصاص الجديد هو نفسه القصاص الحالي.');
+            }
+
+            // أحدث حركة تسليم (أعلى TR_INV_D_ID) يجب أن تكون للقصاص الحالي نفسه
+            // The newest delivery movement (highest TR_INV_D_ID) must belong to the current cutter.
+            $latest = (array) $conn->selectOne(
+                'SELECT CUTTER_NO
+                   FROM (SELECT CUTTER_NO
+                           FROM ACCOUNTS.CUTING_TRANSD
+                          WHERE OHDID = :ohdid AND ORDSID = :ordsid
+                          ORDER BY TR_INV_D_ID DESC)
+                  WHERE ROWNUM = 1',
+                ['ohdid' => $ohdid, 'ordsid' => ProductionPolicy::STATUS_AT_CUTTER]
+            );
+
+            if ($latest === [] || (int) $this->value($latest, 'CUTTER_NO') !== $oldCutterNo) {
+                throw new ProductionConflictException(
+                    'تحوّلت القطعة للتو أو تغيّرت حركتها، حدّث القائمة.',
+                    ['ohdid' => $ohdid]
+                );
+            }
+
+            $masterId = $this->nextMasterId();
+            $date = $this->dateOrToday(null);
+
+            // حركة تسليم جديدة للقصاص الجديد — الحركة القديمة تبقى كسجل تاريخي بلا تعديل
+            // A fresh delivery movement for the new cutter — the old one stays untouched as history.
+            $this->insertMaster([
+                'mid' => $masterId,
+                'bill_no' => (int) $this->value($piece, 'BILL_NO'),
+                'year' => (int) $this->value($piece, 'YEAR'),
+                'date' => $date,
+                'dept' => $this->dept('cutting'),
+                'ordsid' => ProductionPolicy::STATUS_AT_CUTTER,
+                'cutter_no' => $newCutterNo,
+                'pieces' => 1,
+                'details' => $this->arabic('تحويل للقص   '.$newCutter, 200),
+                'user_id' => $userId,
+                'user_name' => $userName,
+            ]);
+
+            $this->insertDetail([
+                'did' => $this->nextDetailId(),
+                'mid' => $masterId,
+                'bill_no' => (int) $this->value($piece, 'BILL_NO'),
+                'year' => (int) $this->value($piece, 'YEAR'),
+                'type' => $this->type('in'),
+                'date' => $date,
+                'dept' => $this->dept('cutting'),
+                'detail' => $this->arabic('تحويل للقص   '.$newCutter, 100),
+                'sanf_no' => $this->numeric($this->value($piece, 'SANF_NO')),
+                'sanf_dno' => $this->numeric($this->value($piece, 'SANF_DNO')),
+                'ohid' => (int) $this->value($piece, 'OHID'),
+                'ohdid' => $ohdid,
+                'ordsid' => ProductionPolicy::STATUS_AT_CUTTER,
+                'cutter_no' => $newCutterNo,
+                'user_id' => $userId,
+                'user_name' => $userName,
+            ]);
+
+            $affected = $conn->update(
+                'UPDATE ACCOUNTS.MULTI_CLOTHS
+                    SET CUTTER_NO1 = :new_cutter_no,
+                        CUTTER_NO_OLD = :old_cutter_no,
+                        RESON_CHANG = :reason
+                  WHERE OHDID = :ohdid AND ORDSDID = 2 AND CUTTER_NO1 = :old_cutter_no',
+                [
+                    'new_cutter_no' => $newCutterNo,
+                    'old_cutter_no' => $oldCutterNo,
+                    'reason' => $this->oracleText($reason, 100),
+                    'ohdid' => $ohdid,
+                ]
+            );
+
+            if ($affected !== 1) {
+                throw new ProductionConflictException(
+                    'تغيّرت حالة القطعة قبل التحويل، حدّث القائمة.',
+                    ['ohdid' => $ohdid, 'expected' => ProductionPolicy::STATUS_AT_CUTTER]
+                );
+            }
+
+            // لا إعادة حساب لحالة الفاتورة: القطعة بقيت في المرحلة 2 (2 ⇒ 2)
+            // No invoice-status recompute: the piece stayed at station 2 (2 ⇒ 2).
+
+            $this->audit->success('production.transfer_cutter', [
+                'user_id' => $userId,
+                'module_code' => 'prod_cut_transfer',
+                'entity_type' => 'production_document',
+                'entity_id' => $masterId,
+                'description_ar' => $this->clip(
+                    'تحويل القماش '.$ohdid.' من القصاص '.$oldCutter.' إلى '.$newCutter
+                    .' — السبب: '.$reason.' — السند '.$masterId,
+                    480
+                ),
+            ], $request);
+
+            $conn->commit();
+
+            return [
+                'document_no' => $masterId,
+                'ohdid' => $ohdid,
+                'old_cutter_no' => $oldCutterNo,
+                'new_cutter_no' => $newCutterNo,
+            ];
+        } catch (Throwable $e) {
+            $conn->rollBack();
+
+            throw $e;
+        }
+    }
+
+    /**
      * تراجع عن تسليم القص — 2 ⇒ 1، بشرط عدم وجود استلام لاحق
      * Undo a cut delivery — 2 ⇒ 1, only before any receipt movement exists.
      *
@@ -497,6 +682,19 @@ final class ProductionLineWriter
                     throw new ProductionConflictException(
                         'لا يمكن التراجع عن التسليم بعد الاستلام من القص.',
                         ['ohdid' => $ohdid, 'later_movements' => $count]
+                    );
+                }
+
+                $transfer = (array) $conn->selectOne(
+                    'SELECT CUTTER_NO_OLD FROM ACCOUNTS.MULTI_CLOTHS
+                      WHERE OHDID = :ohdid',
+                    ['ohdid' => $ohdid]
+                );
+
+                if ($this->value($transfer, 'CUTTER_NO_OLD') !== null) {
+                    throw new ProductionConflictException(
+                        'لا يمكن التراجع عن التسليم بعد تحويل القطعة بين القصاصين.',
+                        ['ohdid' => $ohdid, 'transferred' => true]
                     );
                 }
 
