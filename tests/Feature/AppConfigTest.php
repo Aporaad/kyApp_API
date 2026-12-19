@@ -170,3 +170,82 @@ test('a too-short api password is refused before any write', function () {
     // Clear any rate-limiter residue accumulated across these requests sharing one key.
     Cache::flush();
 });
+
+test('the print-settings routes are sealed behind their dedicated grants', function () {
+    // بنية: المساران يحملان الوسيطين الصحيحين ولا أحد منهما عام
+    // Structural: both routes carry the right permission middleware and neither is public.
+    $routes = collect(Route::getRoutes());
+
+    $read = $routes->first(static fn ($r): bool => $r->uri() === 'api/app-config/print-settings' && in_array('GET', $r->methods(), true));
+    $write = $routes->first(static fn ($r): bool => $r->uri() === 'api/app-config/print-settings' && in_array('PUT', $r->methods(), true));
+
+    expect($read)->not->toBeNull()
+        ->and($read->gatherMiddleware())
+        ->toContain('auth:sanctum', 'permission:app_config.print_settings_view')
+        ->and($write)->not->toBeNull()
+        ->and($write->gatherMiddleware())
+        ->toContain('auth:sanctum', 'permission:app_config.print_settings_update');
+
+    // بلا توكن ⇒ 401 / no token ⇒ 401
+    $this->getJson('/api/app-config/print-settings')->assertUnauthorized();
+    $this->putJson('/api/app-config/print-settings', ['thermal_paper_size' => '80'])->assertUnauthorized();
+
+    // بلا منح ⇒ 403 مسمّى بالصلاحية الناقصة / no grant ⇒ 403 naming the missing code
+    Sanctum::actingAs(appConfigGhostUser(), ['*']);
+    $this->getJson('/api/app-config/print-settings')
+        ->assertForbidden()
+        ->assertJsonPath('errors.permission', ['app_config.print_settings_view']);
+    $this->putJson('/api/app-config/print-settings', ['thermal_paper_size' => '80'])
+        ->assertForbidden()
+        ->assertJsonPath('errors.permission', ['app_config.print_settings_update']);
+});
+
+test('print settings read returns both keys and the public payload carries them', function () {
+    $public = $this->getJson('/api/app-config')->assertOk()->json('data');
+    expect($public)->toHaveKeys([AppConfig::THERMAL_AUTO_PRINT, AppConfig::THERMAL_PAPER_SIZE]);
+
+    Sanctum::actingAs(appConfigAdminUser(), ['*']);
+    $response = $this->getJson('/api/app-config/print-settings')->assertOk()->assertJsonPath('success', true);
+    $data = $response->json('data');
+
+    expect($data)->toHaveKeys(['thermal_auto_print', 'thermal_paper_size'])
+        ->and($data['thermal_auto_print'])->toBeIn(['0', '1'])
+        ->and($data['thermal_paper_size'])->toBeIn(['80', '58']);
+});
+
+test('print settings refuse bad values and an empty body before any write', function () {
+    Sanctum::actingAs(appConfigAdminUser(), ['*']);
+
+    $this->putJson('/api/app-config/print-settings', ['thermal_paper_size' => '100'])
+        ->assertStatus(422)->assertJsonPath('success', false);
+    $this->putJson('/api/app-config/print-settings', ['thermal_auto_print' => 'maybe'])
+        ->assertStatus(422)->assertJsonPath('success', false);
+    $this->putJson('/api/app-config/print-settings', [])
+        ->assertStatus(422)->assertJsonPath('success', false);
+});
+
+test('the general config path refuses the print-settings keys even for an admin', function () {
+    Sanctum::actingAs(appConfigAdminUser(), ['*']);
+
+    $this->putJson('/api/app-config', [AppConfig::THERMAL_AUTO_PRINT => '1'])
+        ->assertStatus(403)
+        ->assertJsonPath('success', false);
+    $this->putJson('/api/app-config', [AppConfig::THERMAL_PAPER_SIZE => '58'])
+        ->assertStatus(403)
+        ->assertJsonPath('success', false);
+});
+
+test('an authorized print-settings save round-trips the current values without changing them', function () {
+    Sanctum::actingAs(appConfigAdminUser(), ['*']);
+
+    // نُعيد إرسال القيم الحالية كما يجيب مسار القراءة: المسار يعمل بلا تغيير فعلي
+    // Re-submit the current values exactly as the read route serves them: a no-op write.
+    $current = $this->getJson('/api/app-config/print-settings')->assertOk()->json('data');
+
+    $this->putJson('/api/app-config/print-settings', [
+        AppConfig::THERMAL_AUTO_PRINT => $current['thermal_auto_print'],
+        AppConfig::THERMAL_PAPER_SIZE => $current['thermal_paper_size'],
+    ])->assertOk()
+        ->assertJsonPath('success', true)
+        ->assertJsonPath('meta.changed', 0);
+});

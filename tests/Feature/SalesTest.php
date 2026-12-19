@@ -37,7 +37,9 @@ function salesUngrantedUser(): User
 
 test('the sales permissions are part of the catalog', function () {
     // 240 = 217 + 23 للمشتريات / 240 = 217 plus the purchases module
-    expect(PermissionCatalog::count())->toBe(240)
+    // 298 = الكتالوج الحالي بعد إضافة الخط الإنتاج والمشتريات وصلاحيتَي الطباعة
+    // 298 = the current catalog after production line, purchases and the two print grants.
+    expect(PermissionCatalog::count())->toBe(298)
         ->and(PermissionCatalog::knows('sales.returns_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('sales.reports_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('sales.returns_print'))->toBeTrue()

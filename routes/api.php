@@ -234,6 +234,12 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:app_config.update');
     Route::put('/app-config/api-password', [AppConfigController::class, 'updateApiPassword'])
         ->middleware('permission:app_config.api_manage');
+    // إعدادات الفواتير والطباعة: قراءة وتعديل بصلاحيتين مستقلتين تحت app_config
+    // Invoice & print settings: read and update behind two separate app_config grants.
+    Route::get('/app-config/print-settings', [AppConfigController::class, 'printSettings'])
+        ->middleware('permission:app_config.print_settings_view');
+    Route::put('/app-config/print-settings', [AppConfigController::class, 'updatePrintSettings'])
+        ->middleware('permission:app_config.print_settings_update');
 });
 
 // ============================================================

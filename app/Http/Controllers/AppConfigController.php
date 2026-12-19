@@ -92,6 +92,18 @@ class AppConfigController extends Controller
             ], 403);
         }
 
+        // مفاتيح الفواتير والطباعة لها مسارها المخصّص بصلاحية مستقلة (`app_config.print_settings_update`)
+        // Invoice & print keys have their own route behind a separate grant.
+        $printKeys = array_values(array_intersect(AppConfig::PRINT_KEYS, array_keys($payload)));
+
+        if ($printKeys !== []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'إعدادات الفواتير والطباعة تُحفظ من مسارها المخصّص فقط / Print settings have their own endpoint.',
+                'errors' => array_fill_keys($printKeys, ['dedicated_route']),
+            ], 403);
+        }
+
         [$rules, $messages, $present] = $this->rulesFor($payload);
 
         if ($present === []) {
@@ -291,6 +303,166 @@ class AppConfigController extends Controller
         }
     }
 
+    /**
+     * قراءة إعدادات الفواتير والطباعة (خلف `permission:app_config.print_settings_view`)
+     * Read the invoice & print settings (behind `permission:app_config.print_settings_view`).
+     *
+     * يُعيد المفتاحين بصيغة نصية ثابتة: `'1'`/`'0'` للمفتاح المنطقي و`'80'`/`'58'` للمقاس.
+     * Returns both keys as fixed strings: '1'/'0' for the switch and '80'/'58' for the size.
+     *
+     * @return array{thermal_auto_print: string, thermal_paper_size: string}
+     */
+    private function printSettingsPayload(): array
+    {
+        $autoPrint = $this->settings->get(
+            AppConfig::THERMAL_AUTO_PRINT,
+            AppConfig::DEFAULTS[AppConfig::THERMAL_AUTO_PRINT]
+        );
+        $paperSize = (string) $this->settings->get(
+            AppConfig::THERMAL_PAPER_SIZE,
+            AppConfig::DEFAULTS[AppConfig::THERMAL_PAPER_SIZE]
+        );
+
+        if (! in_array($paperSize, AppConfig::ALLOWED_PAPER_SIZES, true)) {
+            $paperSize = AppConfig::DEFAULTS[AppConfig::THERMAL_PAPER_SIZE];
+        }
+
+        return [
+            AppConfig::THERMAL_AUTO_PRINT => $autoPrint === true ? '1' : '0',
+            AppConfig::THERMAL_PAPER_SIZE => $paperSize,
+        ];
+    }
+
+    /**
+     * جلب إعدادات الفواتير والطباعة
+     * Fetch the invoice & print settings.
+     */
+    public function printSettings(): JsonResponse
+    {
+        try {
+            return response()->json([
+                'success' => true,
+                'message' => 'تم جلب إعدادات الفواتير والطباعة / Print settings retrieved.',
+                'data' => $this->printSettingsPayload(),
+            ]);
+        } catch (Throwable $e) {
+            return $this->errorResponse('خطأ في جلب إعدادات الفواتير والطباعة', $e);
+        }
+    }
+
+    /**
+     * حفظ إعدادات الفواتير والطباعة (خلف `permission:app_config.print_settings_update`)
+     * Save the invoice & print settings (behind `permission:app_config.print_settings_update`).
+     *
+     * يقبل `thermal_auto_print` (bool أو '0'/'1') و`thermal_paper_size` ('80' أو '58')، أي منهما
+     * منفرداً أو كلاهما. جسم فارغ ⇒ 422. الكتابة في معاملة واحدة مع سجل نشاط.
+     * Accepts thermal_auto_print (bool or '0'/'1') and thermal_paper_size ('80' or '58'), either
+     * alone or together. An empty body is 422. One transaction with an activity-log entry.
+     */
+    public function updatePrintSettings(Request $request): JsonResponse
+    {
+        $actor = $request->user();
+        $payload = $request->all();
+        $present = [];
+        $errors = [];
+
+        if (array_key_exists(AppConfig::THERMAL_AUTO_PRINT, $payload)) {
+            $raw = $payload[AppConfig::THERMAL_AUTO_PRINT];
+            $token = match (true) {
+                is_bool($raw) => $raw ? '1' : '0',
+                is_int($raw), is_float($raw) => (string) $raw,
+                is_string($raw) => strtolower(trim($raw)),
+                default => null,
+            };
+
+            if (in_array($token, ['1', 'true', '0', 'false'], true)) {
+                $present[] = AppConfig::THERMAL_AUTO_PRINT;
+                $payload[AppConfig::THERMAL_AUTO_PRINT] = in_array($token, ['1', 'true'], true) ? '1' : '0';
+            } else {
+                $errors[AppConfig::THERMAL_AUTO_PRINT] = ['قيمة منطقية غير صالحة / Invalid boolean value'];
+            }
+        }
+
+        if (array_key_exists(AppConfig::THERMAL_PAPER_SIZE, $payload)) {
+            $raw = $payload[AppConfig::THERMAL_PAPER_SIZE];
+            $value = is_scalar($raw) && ! is_bool($raw) ? trim((string) $raw) : '';
+
+            if (in_array($value, AppConfig::ALLOWED_PAPER_SIZES, true)) {
+                $present[] = AppConfig::THERMAL_PAPER_SIZE;
+                $payload[AppConfig::THERMAL_PAPER_SIZE] = $value;
+            } else {
+                $errors[AppConfig::THERMAL_PAPER_SIZE] = ['المقاس يجب أن يكون 80 أو 58 / The size must be 80 or 58'];
+            }
+        }
+
+        if ($errors !== []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'إعدادات طباعة غير مقبولة / Invalid print settings',
+                'errors' => $errors,
+            ], 422);
+        }
+
+        if ($present === []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لم يُرسل أي مفتاح طباعة صالح / No valid print setting submitted.',
+                'errors' => ['print_settings' => ['empty']],
+            ], 422);
+        }
+
+        $before = $this->currentValues($present);
+        $names = $this->labels();
+        $changes = [];
+
+        try {
+            DB::connection('oracle')->transaction(function () use ($present, $payload, $actor, $before, &$changes) {
+                foreach ($present as $key) {
+                    $saved = $this->settings->set($key, $payload[$key], $actor ? $this->idOf($actor) : null);
+
+                    if ((string) ($before[$key] ?? '') !== (string) $saved['value']) {
+                        $changes[] = [
+                            'key' => $key,
+                            'from' => (string) ($before[$key] ?? ''),
+                            'to' => (string) $saved['value'],
+                        ];
+                    }
+                }
+            });
+
+            $this->settings->flush();
+
+            $this->activity->success('app_config.print_settings_update', [
+                'user_id' => $actor ? $this->idOf($actor) : null,
+                'module_code' => 'app_config',
+                'entity_type' => 'APP_SETTINGS',
+                'entity_id' => $changes === [] ? null : implode(',', array_column($changes, 'key')),
+                'description_ar' => $this->describe($changes, $names),
+            ], $request);
+
+            return response()->json([
+                'success' => true,
+                'message' => $changes === []
+                    ? 'لا تغيير في إعدادات الفواتير والطباعة / No print setting changed.'
+                    : 'تم حفظ إعدادات الفواتير والطباعة / Print settings saved.',
+                'data' => $this->printSettingsPayload(),
+                'meta' => ['changed' => count($changes)],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            $this->settings->flush();
+
+            return response()->json([
+                'success' => false,
+                'message' => 'قيمة إعداد طباعة غير مقبولة / Invalid print setting value',
+                'errors' => ['config' => [$e->getMessage()]],
+            ], 422);
+        } catch (Throwable $e) {
+            $this->settings->flush();
+
+            return $this->errorResponse('خطأ في حفظ إعدادات الفواتير والطباعة', $e);
+        }
+    }
+
     // ---------------------------------------------------------------------
     // المساعدات الداخلية / internal helpers
     // ---------------------------------------------------------------------
@@ -383,6 +555,19 @@ class AppConfigController extends Controller
 
         foreach ($this->settings->definitions() as $setting) {
             $names[$setting['key']] = (string) $setting['name_ar'];
+        }
+
+        // تسميات احتياطية للمفتاحين قبل بذر صفويهما في APP_SETTINGS
+        // Fallback labels for the two keys before their APP_SETTINGS rows are seeded.
+        $fallback = [
+            AppConfig::THERMAL_AUTO_PRINT => 'طباعة الكاشير تلقائياً بعد الحفظ',
+            AppConfig::THERMAL_PAPER_SIZE => 'مقاس فاتورة الكاشير الافتراضية',
+        ];
+
+        foreach ($fallback as $key => $label) {
+            if (! isset($names[$key]) || trim((string) $names[$key]) === '') {
+                $names[$key] = $label;
+            }
         }
 
         return $names;

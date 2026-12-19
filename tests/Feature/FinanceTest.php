@@ -42,7 +42,9 @@ test('the finance permissions are part of the catalog', function () {
     // 285 = كتالوج كامل محدث: 217 + المشتريات + خط الإنتاج + الصلاحية الجديدة
     // tailoring.cash_boxes_view / the full current catalog: 217 + purchases +
     // production line + the new tailoring.cash_boxes_view grant.
-    expect(PermissionCatalog::count())->toBe(296);
+    // 298 = إضافة صلاحيتَي إعدادات الفواتير والطباعة للكتالوج.
+    // 298 = adds the two invoice & print settings grants to the catalog.
+    expect(PermissionCatalog::count())->toBe(298);
 
     foreach ([
         'journal.view', 'journal.create', 'journal.update', 'journal.delete', 'journal.closing_create',

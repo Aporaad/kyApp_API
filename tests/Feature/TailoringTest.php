@@ -49,7 +49,9 @@ test('the tailoring permissions are part of the catalog and nowhere near the old
     // bring the catalog to 182; the entries & vouchers modules (+35) bring it to 217.
     // 240 = 217 + 23 للمشتريات (22 فعلاً + صف منح عام)، ثم وحدات خط الإنتاج وtailoring.cash_boxes_view ترفعه إلى 285.
     // 240 = 217 plus purchases (22 actions and one wildcard); production-line modules plus the new cash_boxes_view grant raise it to 285.
-    expect(PermissionCatalog::count())->toBe(285)
+    // 298 = 296 السابق + صلاحيتا إعدادات الفواتير والطباعة.
+    // 298 = the previous 296 plus the invoice & print settings grants.
+    expect(PermissionCatalog::count())->toBe(298)
         ->and(PermissionCatalog::knows('tailoring.payments_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.export'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.progress'))->toBeTrue()

@@ -59,7 +59,9 @@ test('catalog gives every module its core actions in fixed order', function () {
     // 285 = the 284 before it + the new tailoring.cash_boxes_view grant (cash-box visibility
     // in the financial-account pickers, the user's own box excepted).
     // The old 217 was already behind the 240-code catalog.
-    expect(PermissionCatalog::count())->toBe(285);
+    // 298 = 296 السابق + صلاحيتا إعدادات الفواتير والطباعة (app_config.print_settings_view/update).
+    // 298 = the previous 296 plus the two invoice & print settings grants under app_config.
+    expect(PermissionCatalog::count())->toBe(298);
 
     foreach (PermissionCatalog::grouped() as $module) {
         $coreCodes = array_map(
@@ -126,7 +128,9 @@ test('settings store returns typed session values', function () {
         // بالإنجليزي + نبذة خدمات الشركة company_services المضافة لوحدة الدعم)
         // 25 = the 10 security settings plus the 15 app-configuration rows (seed + the two English
         // branding rows + the company_services brief added with the support module).
-        ->and($settings->definitions())->toHaveCount(25);
+        // 27 = 25 + صفّا thermal_auto_print و thermal_paper_size (إعدادات الفواتير والطباعة).
+        // 27 = 25 plus thermal_auto_print and thermal_paper_size.
+        ->and($settings->definitions())->toHaveCount(27);
 });
 
 test('settings store refuses an unknown key', function () {

@@ -375,6 +375,30 @@ $settings = [
         'lockable' => 1,
         'sort' => 220,
     ],
+    // الطباعة التلقائية لفاتورة الكاشير: المفتاح (bool) ومقاس الورق الافتراضي (string)
+    // Cashier auto-print: the switch (bool) and the default paper size (string).
+    [
+        'key' => AppConfig::THERMAL_AUTO_PRINT,
+        'value' => AppConfig::DEFAULTS[AppConfig::THERMAL_AUTO_PRINT],
+        'type' => 'bool',
+        'name_ar' => 'طباعة الكاشير تلقائياً بعد الحفظ',
+        'desc_ar' => 'تفعيل طباعة سند الكاشير مباشرة عند حفظ فاتورة التفصيل',
+        'min' => null,
+        'max' => null,
+        'lockable' => 0,
+        'sort' => 150,
+    ],
+    [
+        'key' => AppConfig::THERMAL_PAPER_SIZE,
+        'value' => AppConfig::DEFAULTS[AppConfig::THERMAL_PAPER_SIZE],
+        'type' => 'string',
+        'name_ar' => 'مقاس فاتورة الكاشير الافتراضية',
+        'desc_ar' => 'مقاس ورق طابعة الكاشير: 80 مم أو 58 مم',
+        'min' => null,
+        'max' => null,
+        'lockable' => 0,
+        'sort' => 155,
+    ],
 ];
 
 $upsertSetting = static function (array $setting) use ($oracle): string {

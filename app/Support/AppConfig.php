@@ -73,6 +73,18 @@ final class AppConfig
     public const API_SETTINGS_PASSWORD = 'api_settings_password';
 
     /**
+     * مفتاح الطباعة التلقائية لفاتورة الكاشير بعد الحفظ (bool: '0' معطّل / '1' مفعّل)
+     * The cashier auto-print switch after saving a bill (bool: '0' off / '1' on)
+     */
+    public const THERMAL_AUTO_PRINT = 'thermal_auto_print';
+
+    /**
+     * مقاس ورق فاتورة الكاشير الافتراضية ('80' أو '58' — مم)
+     * The default cashier receipt paper size ('80' or '58' in millimetres)
+     */
+    public const THERMAL_PAPER_SIZE = 'thermal_paper_size';
+
+    /**
      * القيم الافتراضية: تطابق ألوان `AppColors` القائمة واسم الشركة الحالي في العميل
      * Defaults, matching the client's existing `AppColors` palette and current company name.
      *
@@ -101,6 +113,8 @@ final class AppConfig
         self::THEME_TEXT_PRIMARY_COLOR => '#0F172A',
         self::THEME_TEXT_SECONDARY_COLOR => '#475569',
         self::THEME_FONT_FAMILY => 'Cairo',
+        self::THERMAL_AUTO_PRINT => '0',
+        self::THERMAL_PAPER_SIZE => '80',
     ];
 
     /**
@@ -135,6 +149,29 @@ final class AppConfig
     ];
 
     /**
+     * مفاتيح إعدادات الفواتير والطباعة — تُقرأ في الحمولة العامة وتُكتب من مسارها المخصّص
+     * `PUT /app-config/print-settings` خلف `app_config.print_settings_update`، ولا تُقبل في
+     * `PUT /app-config` حتى لا يعدّلها حامل `app_config.update` وحده.
+     * Invoice & print settings keys — served in the public payload and written only through their
+     * own route behind `app_config.print_settings_update`; refused on `PUT /app-config` so an
+     * `app_config.update` holder cannot change them.
+     *
+     * @var list<string>
+     */
+    public const PRINT_KEYS = [
+        self::THERMAL_AUTO_PRINT,
+        self::THERMAL_PAPER_SIZE,
+    ];
+
+    /**
+     * المقاسات المسموحة لورق فاتورة الكاشير (مم)
+     * Allowed cashier receipt paper sizes (mm)
+     *
+     * @var list<string>
+     */
+    public const ALLOWED_PAPER_SIZES = ['80', '58'];
+
+    /**
      * المفاتيح التي تحمل لوناً بصيغة `#RRGGBB`
      * The keys that must hold a `#RRGGBB` color.
      *
@@ -163,7 +200,7 @@ final class AppConfig
     {
         $payload = [];
 
-        foreach (self::WRITABLE_KEYS as $key) {
+        foreach (array_merge(self::WRITABLE_KEYS, self::PRINT_KEYS) as $key) {
             $value = $settings->get($key, self::DEFAULTS[$key] ?? '');
             $value = is_string($value) ? trim($value) : (string) $value;
 
@@ -181,7 +218,7 @@ final class AppConfig
      */
     public static function keys(): array
     {
-        return array_merge(self::WRITABLE_KEYS, [self::API_SETTINGS_PASSWORD]);
+        return array_merge(self::WRITABLE_KEYS, self::PRINT_KEYS, [self::API_SETTINGS_PASSWORD]);
     }
 
     /**

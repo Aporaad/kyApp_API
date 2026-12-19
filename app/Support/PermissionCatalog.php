@@ -532,7 +532,13 @@ final class PermissionCatalog
                 'view' => 'عرض إعدادات التطبيق',
                 'update' => 'تعديل معلومات الشركة والمظهر',
             ],
-            'extra' => ['api_manage' => 'إدارة إعدادات اتصال API'],
+            'extra' => [
+                'api_manage' => 'إدارة إعدادات اتصال API',
+                // إعدادات الفواتير والطباعة (الطابعة الافتراضية محلية على الجهاز، والمفتاح والمقاس في APP_SETTINGS)
+                // Invoice & print settings (default printer is device-local; the auto-print key and paper size live in APP_SETTINGS)
+                'print_settings_view' => 'عرض إعدادات الفواتير والطباعة',
+                'print_settings_update' => 'تعديل إعدادات الفواتير والطباعة',
+            ],
         ],
         // الخدمات والمزودون: بوابة تقديم الرسائل والواتساب وإدارة المزودين والمهام الزمنية
         // Services & providers: message/whatsapp delivery, provider registries and scheduler jobs.
@@ -778,6 +784,8 @@ final class PermissionCatalog
             'terminate' => 'Terminate session',
             'security_manage' => 'Manage security settings',
             'api_manage' => 'Manage API connection settings',
+            'print_settings_view' => 'View invoice and print settings',
+            'print_settings_update' => 'Update invoice and print settings',
             'settings_manage' => 'Manage service settings',
             'subscriptions_manage' => 'Manage subscriptions',
             'reveal_credentials' => 'Reveal credentials',
