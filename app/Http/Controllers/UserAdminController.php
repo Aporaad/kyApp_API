@@ -9,6 +9,7 @@ use App\Support\Finance\FinancePolicy;
 use App\Support\PermissionCatalog;
 use App\Support\PermissionGrantSync;
 use App\Support\PermissionResolver;
+use App\Support\SequenceGuard;
 use App\Support\SettingsStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -98,6 +99,7 @@ class UserAdminController extends Controller
     public function __construct(
         private readonly PermissionResolver $permissions,
         private readonly PermissionGrantSync $grants,
+        private readonly SequenceGuard $sequences,
         private readonly ActivityLogger $activity,
         private readonly SettingsStore $settings,
     ) {}
@@ -1253,9 +1255,9 @@ class UserAdminController extends Controller
      */
     private function nextUserId(): int
     {
-        $row = (array) DB::connection('oracle')->selectOne('SELECT SEQ_APP_USERS_ID.NEXTVAL AS ID FROM DUAL');
-
-        return (int) ($row['ID'] ?? $row['id'] ?? 0);
+        // الحارس يضمن قيمة أعلى من MAX(USER_ID) حتى لو أضاف النظام القديم مستخدماً يدوياً
+        // The guard returns a value above MAX(USER_ID) even if the legacy ERP added a user manually.
+        return $this->sequences->nextId('APP_USERS');
     }
 
     /**

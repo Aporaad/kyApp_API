@@ -17,6 +17,8 @@ use Throwable;
  */
 class ActivityLogger
 {
+    public function __construct(private readonly SequenceGuard $sequences) {}
+
     /**
      * تسجيل حدث واحد
      * Record a single activity event
@@ -42,6 +44,10 @@ class ActivityLogger
         $status = ($context['status'] ?? 'success') === 'failed' ? 'failed' : 'success';
 
         try {
+            // الحارس يرفع تسلسل سجل النشاط إن تأخر عن MAX(ACTIVITY_ID) — الفحص صامت ولا يكسر الطلب
+            // The guard bumps the activity sequence if it lags MAX(ACTIVITY_ID) — silent, never breaks the request.
+            $this->sequences->ensureAhead('APP_USER_ACTIVITY');
+
             DB::connection('oracle')->insert(
                 'INSERT INTO ACCOUNTS.APP_USER_ACTIVITY
                     (USER_ID, TARGET_USER_ID, ACTION_CODE, MODULE_CODE, ENTITY_TYPE, ENTITY_ID,

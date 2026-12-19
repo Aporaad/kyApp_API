@@ -139,6 +139,9 @@ test('every sealed business route also carries a permission guard', function () 
             'api/auth/device/register',
             'api/auth/device/unregister',
             'api/notifications/{id}/ack',
+            // صندوق الوارد بيانات المستخدم الخاصة — قراءة إشعاراته ليست منحاً إدارية
+            // The inbox is the user's own data — reading one's own notifications is not an admin grant.
+            'api/notifications/inbox',
         ];
 
         if (in_array($uri, $selfService, true)) {
@@ -262,7 +265,8 @@ test('an ungranted caller is refused per module with the named permission', func
         ['post', '/api/purchases/returns', 'purchases.returns_create'],
         ['get', '/api/purchases/suppliers/1/statement', 'purchases.suppliers_statement'],
         ['get', '/api/selectFromTable?table_name=CURRENCY&limit=1', 'system.*'],
-        ['get', '/api/notifications/inbox', 'notifications.view'],
+        // صندوق الوارد بيانات المستخدم الخاصة (auth-only) ولا يُرفض بمنح إدارة الإشعارات
+        // The inbox is the user's own data (auth-only); it is not gated by an admin grant.
         ['get', '/api/users/custody-accounts', 'users.view'],
     ];
 

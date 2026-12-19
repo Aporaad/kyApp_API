@@ -112,8 +112,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/device/unregister', [NotificationDeviceController::class, 'unregister']);
     Route::post('/auth/device/notifications', [NotificationDeviceController::class, 'settings'])
         ->middleware('permission:notifications.update');
-    Route::get('/notifications/inbox', [NotificationInboxController::class, 'index'])
-        ->middleware('permission:notifications.view');
+    // صندوق الوارد بيانات المستخدم نفسه (TARGET_USER_ID) — يكفي التوكن ولا يشترط صلاحية إدارة الإشعارات
+    // The inbox is the user's own data (TARGET_USER_ID) — the token suffices; no admin grant required.
+    Route::get('/notifications/inbox', [NotificationInboxController::class, 'index']);
     Route::post('/notifications/{id}/ack', [NotificationInboxController::class, 'acknowledge'])
         ->where('id', '[0-9]+');
 });

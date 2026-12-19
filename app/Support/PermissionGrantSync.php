@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * كتابة منح الصلاحيات — المسار الوحيد الذي يعدّل جدول APP_USERS_PERMISSIONS
@@ -29,7 +30,7 @@ class PermissionGrantSync
          WHERE PERMISSION_CODE IN (__CODES__)
         SQL;
 
-    public function __construct(private readonly PermissionResolver $resolver) {}
+    public function __construct(private readonly PermissionResolver $resolver, private readonly SequenceGuard $sequences) {}
 
     /**
      * أكواد المستخدم الحالية مع معرفاتها، مرتّبة حسب المنح
@@ -135,6 +136,33 @@ class PermissionGrantSync
     {
         $permissionIds = array_values(array_unique(array_map(intval(...), $permissionIds)));
 
+        // الحارس أولاً: صفوف قد أُضيفت خارج التسلسل تتركه خلف MAX(ID) فينكسر الإدراج
+        // The guard first: rows added outside the sequence leave it behind MAX(ID) and break the insert.
+        $this->sequences->ensureAhead('APP_USERS_PERMISSIONS');
+
+        try {
+            return $this->performReplace($userId, $permissionIds, $grantedBy);
+        } catch (Throwable $e) {
+            // شبكة أمان ثانية: تعارض مفتاح (ORA-00001) يعني تسلسلاً متأخراً — نرفعه ونعيد المحاولة مرة واحدة
+            // Second net: a key conflict (ORA-00001) means a lagging sequence — bump it and retry once.
+            if (str_contains($e->getMessage(), 'ORA-00001')) {
+                $this->sequences->ensureAhead('APP_USERS_PERMISSIONS');
+
+                return $this->performReplace($userId, $permissionIds, $grantedBy);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * جسم الاستبدال الفعلي: حذف ثم إدراج داخل معاملة واحدة
+     * The actual replacement body: delete then insert inside one transaction
+     *
+     * @param  list<int>  $permissionIds
+     */
+    private function performReplace(int $userId, array $permissionIds, ?int $grantedBy): int
+    {
         DB::connection('oracle')->transaction(function () use ($userId, $permissionIds, $grantedBy): void {
             DB::connection('oracle')->statement(
                 'DELETE FROM ACCOUNTS.APP_USERS_PERMISSIONS WHERE USER_ID = :user_id',
