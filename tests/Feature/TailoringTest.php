@@ -51,11 +51,20 @@ test('the tailoring permissions are part of the catalog and nowhere near the old
     // 240 = 217 plus purchases (22 actions and one wildcard); production-line modules plus the new cash_boxes_view grant raise it to 285.
     // 298 = 296 السابق + صلاحيتا إعدادات الفواتير والطباعة.
     // 298 = the previous 296 plus the invoice & print settings grants.
-    expect(PermissionCatalog::count())->toBe(298)
+    // 299 = 298 + صلاحية إضافة عربون للفاتورة (tailoring.deposit_manage).
+    // 300 = 299 plus known-customer marking (tailoring.known_customer).
+    // 300 = 299 plus known-customer marking; manual cashier printing raises the total to 301.
+    // صلاحية الطباعة اليدوية للكاشير (tailoring.cashier_print) هي الإضافة رقم 301.
+    expect(PermissionCatalog::count())->toBe(301)
         ->and(PermissionCatalog::knows('tailoring.payments_view'))->toBeTrue()
+        ->and(PermissionCatalog::knows('tailoring.deposit_manage'))->toBeTrue()
+        ->and(PermissionCatalog::knows('tailoring.known_customer'))->toBeTrue()
+        ->and(PermissionCatalog::knows('tailoring.cashier_print'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.export'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.progress'))->toBeTrue()
-        ->and(PermissionCatalog::arabicName('tailoring.payments_view'))->toBe('عرض تفاصيل دفع فاتورة التفصيل');
+        ->and(PermissionCatalog::arabicName('tailoring.payments_view'))->toBe('عرض تفاصيل دفع فاتورة التفصيل')
+        ->and(PermissionCatalog::arabicName('tailoring.known_customer'))->toBe('تمييز عميل معروف')
+        ->and(PermissionCatalog::arabicName('tailoring.cashier_print'))->toBe('طباعة فاتورة كاشير التفصيل يدوياً');
 });
 
 test('the tailoring reads demand a session', function () {

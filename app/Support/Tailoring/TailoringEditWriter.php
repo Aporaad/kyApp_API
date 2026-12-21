@@ -4,6 +4,7 @@ namespace App\Support\Tailoring;
 
 use App\Http\Controllers\Tailoring\TailoringCreateController;
 use App\Support\ArabicEncoding;
+use App\Support\PermissionResolver;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,6 +36,16 @@ final class TailoringEditWriter
             // Every attempt starts from the original payload; rolled-back customers/items are never reused.
             $prepared = $preparedTemplate;
             $old = $this->lockedSnapshot($billNo, $year, $expected);
+            if ((bool) ($prepared['finance']['cust_known'] ?? false)
+                !== (bool) ($old['finance']['cust_known'] ?? false)
+                && ! app(PermissionResolver::class)->can(auth()->user(), 'tailoring.known_customer')) {
+                throw new TailoringEditException(
+                    'لا تملك صلاحية تمييز عميل معروف / You do not have permission to mark a known customer',
+                    403,
+                    'missing_permission',
+                    ['finance.cust_known' => ['tailoring.known_customer']]
+                );
+            }
             if (! TailoringEditPolicy::canEditContent($old)) {
                 throw new TailoringEditException(
                     'وصلت الفاتورة إلى «تسليم للقص»؛ لا يمكن تعديل بنيتها / Cutting handover blocks content edits',
@@ -1006,6 +1017,46 @@ final class TailoringEditWriter
 
     private function financialPayload(Request $request, array $old): array
     {
+        // تغيير تمييز العميل المعروف يحتاج منحة صريحة؛ القيمة القائمة يمكن أن تبقى كما هي.
+        // Changing the known-customer flag requires its grant; an existing value may remain unchanged.
+        if ($request->exists('finance.cust_known')
+            && (bool) $request->input('finance.cust_known') !== (bool) ($old['finance']['cust_known'] ?? false)
+            && ! app(PermissionResolver::class)->can(auth()->user(), 'tailoring.known_customer')) {
+            throw new TailoringEditException(
+                'لا تملك صلاحية تمييز عميل معروف / You do not have permission to mark a known customer',
+                403,
+                'missing_permission',
+                ['finance.cust_known' => ['tailoring.known_customer']]
+            );
+        }
+
+        // صلاحية «إضافة عربون للفاتورة»: التعديل بلاها يمرّ فقط عندما لم تتغير قيم
+        // العربون المحفوظة — أي تغيير للعربون أو الحسابين أو رقم الحوالة يُرفض 403.
+        // The «add deposit» grant: an edit without it passes only when the stored
+        // deposit values are unchanged — any change to the deposit, either account
+        // or the transfer number is refused with 403.
+        if (! app(PermissionResolver::class)->can(auth()->user(), 'tailoring.deposit_manage')) {
+            foreach (['paid', 'acc_no1', 'acc_no2', 'transfer_no'] as $key) {
+                if (! $request->exists("finance.$key")) {
+                    continue;
+                }
+                $incoming = $request->input("finance.$key");
+                $stored = $old['finance'][$key] ?? null;
+                $same = match ($key) {
+                    'paid' => abs((float) $incoming - (float) $stored) < 0.005,
+                    'acc_no1', 'acc_no2' => ($incoming === null ? null : (int) $incoming)
+                        === ($stored === null ? null : (int) $stored),
+                    default => (string) $incoming === (string) $stored,
+                };
+                if (! $same) {
+                    throw new TailoringEditException(
+                        'لا تملك صلاحية إضافة عربون للفاتورة / You do not have the add-deposit permission',
+                        403
+                    );
+                }
+            }
+        }
+
         $finance = $old['finance'];
         foreach (['paid', 'cust_known', 'acc_no1', 'acc_no2', 'transfer_no'] as $key) {
             if (! $request->exists("finance.$key")) {

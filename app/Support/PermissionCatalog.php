@@ -149,6 +149,19 @@ final class PermissionCatalog
                 // grant — except the user's own box linked to the bill, which shows
                 // automatically; bank accounts are out of this rule's scope.
                 'cash_boxes_view' => 'اظهار حسابات الصناديق النقدية',
+                // تمييز العميل المعروف خيار حساس في فاتورة التفصيل، فلا يظهر ولا يُقبل بلا منحة صريحة.
+                // Marking a known customer is a gated tailoring-invoice option; require its own grant.
+                'known_customer' => 'تمييز عميل معروف',
+                // طباعة سند الكاشير الحراري يدوياً لها منحة مستقلة عن طباعة النماذج الرسمية.
+                // Manual cashier-receipt printing is separate from official invoice printing.
+                'cashier_print' => 'طباعة فاتورة كاشير التفصيل يدوياً',
+                // حقول العربون (العربون/المتبقي/حساب دائن/حساب العربون) في إنشاء وتعديل
+                // فاتورة التفصيل لا تظهر إلا لهذه الصلاحية، والخادم يرفض أي قيمة عربون
+                // جديدة من غير حاملها.
+                // The deposit fields (deposit/remaining/credit/deposit account) of the
+                // invoice create/edit form show only with this grant; the server refuses
+                // any new deposit value from anyone else.
+                'deposit_manage' => 'اضافة عربون للفاتورة',
             ],
         ],
         // ── خط الإنتاج / production line ────────────────────────

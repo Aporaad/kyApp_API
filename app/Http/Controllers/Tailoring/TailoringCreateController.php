@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Tailoring;
 use App\Http\Controllers\Controller;
 use App\Support\ActivityLogger;
 use App\Support\ArabicEncoding;
+use App\Support\PermissionResolver;
 use App\Support\RequestDedup;
 use App\Support\Tailoring\ClothConsumption;
 use App\Support\Tailoring\ClothPricing;
@@ -857,10 +858,33 @@ class TailoringCreateController extends Controller
         $custKnown = (bool) ($finance['cust_known'] ?? false);
         $workerLinked = ($data['customer']['worker_type'] ?? null) !== null;
 
+        // «عميل معروف» منحة مستقلة: لا يكفي امتلاك صلاحية إنشاء الفاتورة لاختيارها.
+        // Known-customer marking is a separate grant; bill creation alone cannot set it.
+        if (! $forEdit && $custKnown
+            && ! app(PermissionResolver::class)->can($request->user(), 'tailoring.known_customer')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا تملك صلاحية تمييز عميل معروف / You do not have permission to mark a known customer',
+                'errors' => ['finance.cust_known' => 'tailoring.known_customer'],
+            ], 403);
+        }
+
         // عربون صفر بلا «عميل معروف» وبلا ربط بجاري العاملين يُسمح به — تُحفظ
         // الفاتورة معلقة BILLS_KINDS=4 بدل رفضها (طلب المستخدم الحرفي).
         // A zero deposit without a known customer or a worker link is allowed — the
         // bill saves suspended (BILLS_KINDS=4) instead of being refused (literal).
+
+        // صلاحية «إضافة عربون للفاتورة»: الإنشاء بلاها يقبل عربون صفر فقط — أي عربون
+        // موجب يُرفض 403 (الحجب على الخادم لا في الواجهة وحدها، قرار 2026-12-21).
+        // The «add deposit» grant: creation without it accepts only a zero deposit —
+        // any positive deposit is refused with 403 (server-side block, not UI-only).
+        if (! $forEdit && $paid > 0
+            && ! app(PermissionResolver::class)->can($request->user(), 'tailoring.deposit_manage')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا تملك صلاحية إضافة عربون للفاتورة / You do not have the add-deposit permission',
+            ], 403);
+        }
 
         if ($paid > 0 && ($finance['cash_account'] ?? null) === null) {
             return response()->json([
