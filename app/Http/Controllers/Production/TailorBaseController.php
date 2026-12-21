@@ -12,7 +12,7 @@ use InvalidArgumentException;
 use Throwable;
 
 /**
- * أساس متحكمات خط الخياطين — غلاف الرد وأخطاء الحالة والترقيم
+ * أساس متحكمات أقسام الخياطين في خط الإنتاج — غلاف الرد وأخطاء الحالة والترقيم
  * Base for tailor-line controllers — envelope, state conflicts and lock errors.
  */
 abstract class TailorBaseController extends Controller

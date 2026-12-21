@@ -451,7 +451,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/production/cut-receipt/undo', [CutReceiptController::class, 'undo'])
         ->middleware('permission:prod_from_cut.undo');
 
-    // ── خط الخياطين — Tailor line (التسليم / الاستلام / التحويل) ──
+    // ── أقسام الخياطين في خط الإنتاج — Tailor line (التسليم / الاستلام / التحويل) ──
     Route::prefix('production/tailor-delivery')->middleware('permission:prod_to_tailor.view')->group(function () {
         Route::get('/invoices', [TailorDeliveryController::class, 'invoices']);
         Route::get('/invoices/{ohid}/pieces', [TailorDeliveryController::class, 'pieces'])

@@ -6,7 +6,7 @@ use App\Support\ArabicEncoding;
 use Illuminate\Support\Facades\DB;
 
 /**
- * استعلامات خط الخياطين — قراءة مستقلة من الجداول الأساسية وواجهات الخياطين
+ * استعلامات أقسام الخياطين في خط الإنتاج — قراءة مستقلة من الجداول الأساسية وواجهات الخياطين
  * Tailor-line queries — independent reads from the base tables and the tailor views.
  */
 final class TailorQuery

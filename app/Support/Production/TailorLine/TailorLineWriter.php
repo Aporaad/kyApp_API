@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * كاتب مستندات خط الخياطين — كل كتابة تمر من هنا
+ * كاتب مستندات أقسام الخياطين في خط الإنتاج — كل كتابة تمر من هنا
  * The tailor-line document writer — every write passes through here.
  *
  * الحركات تُكتب في نفس جدولي CUTING_TRANSM/D بعمود CUTTER_NO يحمل رقم الخياط (مقيس من القديم).

@@ -3,7 +3,7 @@
 namespace App\Support\Production\TailorLine;
 
 /**
- * سياسة خط الخياطين — خريطة مستقلة لثلاث محطات وحالات القطعة عند الخياط
+ * سياسة أقسام الخياطين في خط الإنتاج — خريطة مستقلة لثلاث محطات وحالات القطعة عند الخياط
  * Tailor-line policy — an independent map for the three tailor stations and piece states.
  */
 final class TailorPolicy
