@@ -279,6 +279,31 @@ test('an ungranted caller is refused per module with the named permission', func
     }
 });
 
+test('every tailor-line route is sealed with a session and a named permission', function () {
+    $tailorRoutes = [];
+
+    foreach (Route::getRoutes() as $route) {
+        $uri = $route->uri();
+        if (str_starts_with($uri, 'api/production/tailor-')) {
+            $tailorRoutes[] = $route;
+        }
+    }
+
+    // 22 مساراً: التسليم 10، الاستلام 11، التحويل 1
+    // 22 routes: 10 delivery, 11 receipt, 1 transfer.
+    expect($tailorRoutes)->toHaveCount(22);
+
+    foreach ($tailorRoutes as $route) {
+        $middleware = $route->gatherMiddleware();
+        expect($middleware)->toContain('auth:sanctum');
+        expect((bool) array_filter(
+            $middleware,
+            static fn (string $item): bool => str_starts_with($item, 'permission:prod_')
+                && str_contains($item, 'tailor')
+        ))->toBeTrue();
+    }
+});
+
 test('the system administrator still reaches the sealed reads', function () {
     Sanctum::actingAs(sealedAdminUser(), ['*']);
 

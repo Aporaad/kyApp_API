@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Production;
 use App\Support\PermissionResolver;
 use App\Support\Production\ProductionPolicy;
 use App\Support\Production\ProductionQuery;
+use App\Support\Production\TailorLine\TailorPolicy;
+use App\Support\Production\TailorLine\TailorQuery;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Throwable;
@@ -17,6 +19,7 @@ final class ProductionSummaryController extends ProductionBaseController
 {
     public function __construct(
         private readonly ProductionQuery $query,
+        private readonly TailorQuery $tailorQuery,
         private readonly PermissionResolver $permissions
     ) {}
 
@@ -29,6 +32,14 @@ final class ProductionSummaryController extends ProductionBaseController
 
             foreach ($all as $section => $counts) {
                 $code = ProductionPolicy::SECTIONS[$section]['view'] ?? null;
+
+                if ($code !== null && $this->permissions->can($user, $code)) {
+                    $visible[$section] = $counts;
+                }
+            }
+
+            foreach ($this->tailorQuery->summary() as $section => $counts) {
+                $code = TailorPolicy::SECTIONS[$section]['view'] ?? null;
 
                 if ($code !== null && $this->permissions->can($user, $code)) {
                     $visible[$section] = $counts;

@@ -23,6 +23,9 @@ use App\Http\Controllers\Production\CutDeliveryController;
 use App\Http\Controllers\Production\CutReceiptController;
 use App\Http\Controllers\Production\CutTransferController;
 use App\Http\Controllers\Production\ProductionSummaryController;
+use App\Http\Controllers\Production\TailorDeliveryController;
+use App\Http\Controllers\Production\TailorReceiptController;
+use App\Http\Controllers\Production\TailorTransferController;
 use App\Http\Controllers\Purchases\PurchaseInvoiceController;
 use App\Http\Controllers\Purchases\PurchaseReportController;
 use App\Http\Controllers\Purchases\PurchaseReturnController;
@@ -447,6 +450,51 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:prod_from_cut.receive');
     Route::post('/production/cut-receipt/undo', [CutReceiptController::class, 'undo'])
         ->middleware('permission:prod_from_cut.undo');
+
+    // ── خط الخياطين — Tailor line (التسليم / الاستلام / التحويل) ──
+    Route::prefix('production/tailor-delivery')->middleware('permission:prod_to_tailor.view')->group(function () {
+        Route::get('/invoices', [TailorDeliveryController::class, 'invoices']);
+        Route::get('/invoices/{ohid}/pieces', [TailorDeliveryController::class, 'pieces'])
+            ->where('ohid', '[0-9]+');
+        Route::post('/{billNo}/{year}/printed', [TailorDeliveryController::class, 'printed'])
+            ->where(['billNo' => '[0-9]+', 'year' => '[0-9]+']);
+    });
+
+    Route::get('/production/tailor-delivery/tailors', [TailorDeliveryController::class, 'tailors'])
+        ->middleware('permission:prod_to_tailor.view,prod_tailor_transfer.view');
+    Route::get('/production/tailor-delivery/distributed', [TailorDeliveryController::class, 'distributed'])
+        ->middleware('permission:prod_to_tailor.view,prod_tailor_transfer.view');
+    Route::get('/production/tailor-delivery/reports/det', [TailorDeliveryController::class, 'reportDet'])
+        ->middleware('permission:prod_to_tailor.view,prod_tailor_transfer.view');
+    Route::get('/production/tailor-delivery/reports/un', [TailorDeliveryController::class, 'reportUn'])
+        ->middleware('permission:prod_to_tailor.view,prod_tailor_transfer.view');
+    Route::get('/production/tailor-delivery/reports/qty', [TailorDeliveryController::class, 'reportQty'])
+        ->middleware('permission:prod_to_tailor.view,prod_tailor_transfer.view');
+
+    Route::post('/production/tailor-delivery/deliver', [TailorDeliveryController::class, 'deliver'])
+        ->middleware('permission:prod_to_tailor.deliver');
+    Route::post('/production/tailor-delivery/undo', [TailorDeliveryController::class, 'undo'])
+        ->middleware('permission:prod_to_tailor.undo');
+
+    Route::post('/production/tailor-transfer/transfer', [TailorTransferController::class, 'transfer'])
+        ->middleware('permission:prod_tailor_transfer.transfer');
+
+    Route::prefix('production/tailor-receipt')->middleware('permission:prod_from_tailor.view')->group(function () {
+        Route::get('/tailors', [TailorReceiptController::class, 'tailors']);
+        Route::get('/invoices', [TailorReceiptController::class, 'invoices']);
+        Route::get('/invoices/{ohid}/pieces', [TailorReceiptController::class, 'pieces'])
+            ->where('ohid', '[0-9]+');
+        Route::get('/received', [TailorReceiptController::class, 'received']);
+        Route::get('/reports/det', [TailorReceiptController::class, 'reportDet']);
+        Route::get('/reports/qty', [TailorReceiptController::class, 'reportQty']);
+        Route::get('/reports/qty-one', [TailorReceiptController::class, 'reportQtyOne']);
+        Route::get('/reports/done', [TailorReceiptController::class, 'reportDone']);
+        Route::get('/reports/un', [TailorReceiptController::class, 'reportUn']);
+    });
+    Route::post('/production/tailor-receipt/receive', [TailorReceiptController::class, 'receive'])
+        ->middleware('permission:prod_from_tailor.receive');
+    Route::post('/production/tailor-receipt/undo', [TailorReceiptController::class, 'undo'])
+        ->middleware('permission:prod_from_tailor.undo');
 });
 
 // ============================================================
