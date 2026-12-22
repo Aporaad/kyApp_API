@@ -259,13 +259,15 @@ final class MessageQuery
         $t = $this->spec->queue;
         $status = MessageStatus::queueExpression('q');
         $joins = ' LEFT JOIN ACCOUNTS.PROVIDERS p ON p.PROVIDER_ID = q.PROVIDER_ID'
-            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = q.SERVICE_ID'
-            .' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = q.GROUP_ID';
+            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = q.SERVICE_ID';
+        if ($this->spec->hasWorkerState) {
+            $joins .= ' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = q.GROUP_ID';
+        }
 
         if ($this->spec->hasWorkerState) {
             return "SELECT 'queue' AS SRC, q.ID AS ID, q.MSG_TEXT AS MSG_TEXT,
                     SUBSTR(q.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
-                    TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.IS_SENT AS IS_SENT,
+                    TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.CUSTOMER_NAME AS CUSTOMER_NAME, q.IS_SENT AS IS_SENT,
                     NVL(q.IS_GROUP, 0) AS IS_GROUP, q.GROUP_ID AS GROUP_ID, g.G_NAME AS GROUP_NAME,
                     q.STATUS AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                     NVL(q.ATTEMPTS, q.SEND_ATTEMPT) AS ATTEMPTS,
@@ -292,7 +294,7 @@ final class MessageQuery
         // SMS: no worker state, no files, no error column.
         return "SELECT 'queue' AS SRC, q.ID AS ID, q.MSG_TEXT AS MSG_TEXT,
                 SUBSTR(q.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
-                TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.IS_SENT AS IS_SENT,
+                TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.CUSTOMER_NAME AS CUSTOMER_NAME, q.IS_SENT AS IS_SENT,
                 0 AS IS_GROUP, NULL AS GROUP_ID, NULL AS GROUP_NAME,
                 NULL AS QUEUE_STATUS, '".MessageStatus::PENDING."' AS STATUS_EFF,
                 q.SEND_ATTEMPT AS ATTEMPTS,
@@ -314,13 +316,15 @@ final class MessageQuery
         $t = $this->spec->archive;
         $status = MessageStatus::archiveExpression('a');
         $joins = ' LEFT JOIN ACCOUNTS.PROVIDERS p ON p.PROVIDER_ID = a.PROVIDER_ID'
-            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = a.SERVICE_ID'
-            .' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = a.GROUP_ID';
+            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = a.SERVICE_ID';
+        if ($this->spec->hasWorkerState) {
+            $joins .= ' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = a.GROUP_ID';
+        }
 
         if ($this->spec->hasWorkerState) {
             return "SELECT 'archive' AS SRC, a.ID AS ID, a.MSG_TEXT AS MSG_TEXT,
                     SUBSTR(a.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
-                    TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.IS_SENT AS IS_SENT,
+                    TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.CUSTOMER_NAME AS CUSTOMER_NAME, a.IS_SENT AS IS_SENT,
                     NVL(a.IS_GROUP, 0) AS IS_GROUP, a.GROUP_ID AS GROUP_ID, g.G_NAME AS GROUP_NAME,
                     NULL AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                     a.SEND_ATTEMPT AS ATTEMPTS,
@@ -341,7 +345,7 @@ final class MessageQuery
 
         return "SELECT 'archive' AS SRC, a.ID AS ID, a.MSG_TEXT AS MSG_TEXT,
                 SUBSTR(a.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
-                TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.IS_SENT AS IS_SENT,
+                TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.CUSTOMER_NAME AS CUSTOMER_NAME, a.IS_SENT AS IS_SENT,
                 0 AS IS_GROUP, NULL AS GROUP_ID, NULL AS GROUP_NAME,
                 NULL AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                 a.SEND_ATTEMPT AS ATTEMPTS,
