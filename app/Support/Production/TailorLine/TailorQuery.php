@@ -332,7 +332,11 @@ final class TailorQuery
      */
     public function tailorsWithWork(): array
     {
-        return DB::connection('oracle')->select(
+        // TAILOR_STATUS VARCHAR2: فلترة 'فعال'/'معطل' (من الإضافة/التبديل) في PHP
+        // لتجنّب استبعاد خياطين نشطين أُضيفوا عبر التطبيق (كما في cuttersWithWork).
+        // TAILOR_STATUS is VARCHAR2: filter 'فعال'/'معطل' (from add/toggle) in PHP
+        // so app-added active tailors are not silently excluded (mirrors cuttersWithWork).
+        $rows = DB::connection('oracle')->select(
             'SELECT t.TAILOR_NO, t.TAILOR_NAME, t.TAILOR_PHONE1, t.TAILOR_STATUS,
                     w.PIECES, w.INVOICES, w.OLDEST_DAYS
                FROM (
@@ -353,9 +357,21 @@ final class TailorQuery
                      GROUP BY mc.TAILOR_NO1
                ) w
                JOIN ACCOUNTS.TAILOR t ON t.TAILOR_NO = w.NO
-              WHERE NVL(TRIM(t.TAILOR_STATUS), \'0\') = \'1\'
               ORDER BY w.PIECES DESC, t.TAILOR_NAME'
         );
+
+        $active = [];
+        foreach ($rows as $row) {
+            $r = (array) $row;
+            $status = ArabicEncoding::fixMojibake(
+                trim((string) ($r['TAILOR_STATUS'] ?? $r['tailor_status'] ?? ''))
+            );
+            if ($status === '1' || str_contains($status, 'فعال')) {
+                $active[] = $row;
+            }
+        }
+
+        return $active;
     }
 
     /**

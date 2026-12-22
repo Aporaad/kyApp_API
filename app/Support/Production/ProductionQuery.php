@@ -715,7 +715,13 @@ final class ProductionQuery
      */
     public function cuttersWithWork(): array
     {
-        return DB::connection('oracle')->select(
+        // الحالة VARCHAR2: NVL(status,0)=1 يحوّل ضمنياً إلى رقم ويُطلق ORA-01722
+        // عندما يحتوي الصف على نص (مثل 'فعال'/'معطل' من إضافة/تبديل العمال).
+        // لذا نجلب كل الصفوف ثم نرشّح النشطين في PHP (أرقام '1' أو نص 'فعال').
+        // CUTTER_STATUS is VARCHAR2: NVL(status,0)=1 implicitly casts to a number
+        // and raises ORA-01722 when a row holds text ('فعال'/'معطل' from worker
+        // add/toggle). Fetch every row, then filter active ones in PHP.
+        $rows = DB::connection('oracle')->select(
             'SELECT c.CUTTER_NO, c.CUTTER_NAME, c.CUTTER_PHONE1, c.CUTTER_STATUS,
                     t.PIECES, t.INVOICES, t.OLDEST_DAYS
                FROM (
@@ -736,9 +742,23 @@ final class ProductionQuery
                      GROUP BY mc.CUTTER_NO1
                ) t
                JOIN ACCOUNTS.CUTTER c ON c.CUTTER_NO = t.NO
-              WHERE NVL(c.CUTTER_STATUS, 0) = 1
               ORDER BY t.PIECES DESC, c.CUTTER_NAME'
         );
+
+        $active = [];
+        foreach ($rows as $row) {
+            $r = (array) $row;
+            $status = ArabicEncoding::fixMojibake(
+                trim((string) ($r['CUTTER_STATUS'] ?? $r['cutter_status'] ?? ''))
+            );
+            // النشط: '1' (البيانات القديمة) أو 'فعال' (من الإضافة/التبديل)
+            // Active: '1' (legacy rows) or 'فعال' (from add/toggle).
+            if ($status === '1' || str_contains($status, 'فعال')) {
+                $active[] = $row;
+            }
+        }
+
+        return $active;
     }
 
     /**
