@@ -601,6 +601,9 @@ final class PermissionCatalog
             ],
             'extra' => [
                 'toggle' => 'تفعيل أو تعطيل رسالة واتساب',
+                // إعدادات خدمة واتساب (W_MSG_CONFIG) — قراءة وتحديث مفاتيح الضبط
+                // WhatsApp service settings (W_MSG_CONFIG) — read and update the tuning keys.
+                'settings_manage' => 'إدارة إعدادات خدمة واتساب',
             ],
         ],
         'jobs' => [

@@ -39,7 +39,9 @@ test('the sales permissions are part of the catalog', function () {
     // 240 = 217 + 23 للمشتريات / 240 = 217 plus the purchases module
     // 298 = الكتالوج الحالي بعد إضافة الخط الإنتاج والمشتريات وصلاحيتَي الطباعة
     // 298 = the current catalog after production line, purchases and the two print grants.
-    expect(PermissionCatalog::count())->toBe(298)
+    // 302 = 301 + صلاحية إعدادات خدمة واتساب (whatsapp.settings_manage).
+    // 302 = 301 plus the WhatsApp service settings grant (whatsapp.settings_manage).
+    expect(PermissionCatalog::count())->toBe(302)
         ->and(PermissionCatalog::knows('sales.returns_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('sales.reports_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('sales.returns_print'))->toBeTrue()

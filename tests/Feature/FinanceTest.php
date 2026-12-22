@@ -44,7 +44,9 @@ test('the finance permissions are part of the catalog', function () {
     // production line + the new tailoring.cash_boxes_view grant.
     // 298 = إضافة صلاحيتَي إعدادات الفواتير والطباعة للكتالوج.
     // 298 = adds the two invoice & print settings grants to the catalog.
-    expect(PermissionCatalog::count())->toBe(298);
+    // 302 = 301 + صلاحية إعدادات خدمة واتساب (whatsapp.settings_manage).
+    // 302 = 301 plus the WhatsApp service settings grant (whatsapp.settings_manage).
+    expect(PermissionCatalog::count())->toBe(302);
 
     foreach ([
         'journal.view', 'journal.create', 'journal.update', 'journal.delete', 'journal.closing_create',

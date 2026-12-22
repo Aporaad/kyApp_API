@@ -38,6 +38,7 @@ use App\Http\Controllers\Services\NotificationAdminController;
 use App\Http\Controllers\Services\ProviderController;
 use App\Http\Controllers\Services\ServiceConfigController;
 use App\Http\Controllers\Services\SmsController;
+use App\Http\Controllers\Services\WhatsAppConfigController;
 use App\Http\Controllers\Services\WhatsappController;
 use App\Http\Controllers\Services\WhatsAppGroupController;
 use App\Http\Controllers\SessionAdminController;
@@ -1084,6 +1085,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/whatsapp/groups/{id}/toggle', [WhatsAppGroupController::class, 'toggle'])
         ->middleware('permission:whatsapp.toggle')
         ->where('id', '[0-9]+');
+
+    // إعدادات خدمة واتساب / WhatsApp service settings (ACCOUNTS.W_MSG_CONFIG)
+    Route::get('/whatsapp/config', [WhatsAppConfigController::class, 'show'])
+        ->middleware('permission:whatsapp.settings_manage');
+    Route::put('/whatsapp/config', [WhatsAppConfigController::class, 'update'])
+        ->middleware('permission:whatsapp.settings_manage');
 
     // إعدادات الخدمات / service config (CORP + SERVICES)
 

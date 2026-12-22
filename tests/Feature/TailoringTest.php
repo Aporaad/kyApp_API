@@ -55,7 +55,9 @@ test('the tailoring permissions are part of the catalog and nowhere near the old
     // 300 = 299 plus known-customer marking (tailoring.known_customer).
     // 300 = 299 plus known-customer marking; manual cashier printing raises the total to 301.
     // صلاحية الطباعة اليدوية للكاشير (tailoring.cashier_print) هي الإضافة رقم 301.
-    expect(PermissionCatalog::count())->toBe(301)
+    // 302 = 301 + صلاحية إعدادات خدمة واتساب (whatsapp.settings_manage).
+    // 302 = 301 plus the WhatsApp service settings grant (whatsapp.settings_manage).
+    expect(PermissionCatalog::count())->toBe(302)
         ->and(PermissionCatalog::knows('tailoring.payments_view'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.deposit_manage'))->toBeTrue()
         ->and(PermissionCatalog::knows('tailoring.known_customer'))->toBeTrue()

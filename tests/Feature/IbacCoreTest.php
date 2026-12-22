@@ -61,7 +61,9 @@ test('catalog gives every module its core actions in fixed order', function () {
     // The old 217 was already behind the 240-code catalog.
     // 298 = 296 السابق + صلاحيتا إعدادات الفواتير والطباعة (app_config.print_settings_view/update).
     // 298 = the previous 296 plus the two invoice & print settings grants under app_config.
-    expect(PermissionCatalog::count())->toBe(298);
+    // 302 = 301 + صلاحية إعدادات خدمة واتساب (whatsapp.settings_manage).
+    // 302 = 301 plus the WhatsApp service settings grant (whatsapp.settings_manage).
+    expect(PermissionCatalog::count())->toBe(302);
 
     foreach (PermissionCatalog::grouped() as $module) {
         $coreCodes = array_map(
