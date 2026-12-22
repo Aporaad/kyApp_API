@@ -235,6 +235,11 @@ final class WhatsAppDirectSender
                     'error_msg' => $error,
                 ]
             );
+
+            DB::connection('oracle')->table('ACCOUNTS.W_MSG_ARCHIVE')->where('ID', $id)->update([
+                'IS_GROUP' => (int) ($row['IS_GROUP'] ?? 0),
+                'GROUP_ID' => ($row['GROUP_ID'] ?? null) !== null ? (int) $row['GROUP_ID'] : null,
+            ]);
         } catch (Throwable $e) {
             // لم نستطع الأرشفة: نُبقي الصف في الطابور بحالة UNKNOWN بدل ادّعاء نتيجة
             // Archiving failed: keep the row as UNKNOWN instead of claiming an outcome.
@@ -357,6 +362,33 @@ final class WhatsAppDirectSender
             $isFile = $this->isFile($row);
             $chat = $this->chatId((string) $row['MOBILE_NO']);
 
+            if ((int) ($row['IS_GROUP'] ?? 0) === 1) {
+                $groupId = (int) ($row['GROUP_ID'] ?? 0);
+                if ($groupId <= 0) {
+                    return ['outcome' => 'permanent', 'code_name' => 'PERMANENT_GROUP_ID_MISSING', 'http' => null, 'provider_msg_id' => null, 'detail' => 'group_id is null'];
+                }
+
+                $group = DB::connection('oracle')->selectOne(
+                    'SELECT TRIM(G_NUMBER) AS G_NUMBER, NVL(IS_ACTIVE, 0) AS IS_ACTIVE FROM ACCOUNTS.W_MSG_GROUP WHERE SEQ = :id',
+                    ['id' => $groupId]
+                );
+                if ($group === null) {
+                    return ['outcome' => 'permanent', 'code_name' => 'PERMANENT_GROUP_NOT_FOUND', 'http' => null, 'provider_msg_id' => null, 'detail' => 'group not found in W_MSG_GROUP'];
+                }
+
+                $g = array_change_key_case((array) $group, CASE_UPPER);
+                if ((int) ($g['IS_ACTIVE'] ?? 0) !== 1) {
+                    return ['outcome' => 'permanent', 'code_name' => 'GROUP_INACTIVE', 'http' => null, 'provider_msg_id' => null, 'detail' => 'group is inactive'];
+                }
+
+                $number = trim((string) ($g['G_NUMBER'] ?? ''));
+                if ($number === '') {
+                    return ['outcome' => 'permanent', 'code_name' => 'PERMANENT_GROUP_NUMBER_MISSING', 'http' => null, 'provider_msg_id' => null, 'detail' => 'group number is missing'];
+                }
+
+                $chat = str_ends_with(strtolower($number), '@g.us') ? $number : $number.'@g.us';
+            }
+
             if ($isFile) {
                 $meta = (array) DB::connection('oracle')->selectOne(
                     'SELECT SendWhatsappAPI.GET_FILE_URL(:path, :name) AS FILE_URL,
@@ -465,7 +497,7 @@ final class WhatsAppDirectSender
     private function row(int $id): ?array
     {
         $row = DB::connection('oracle')->selectOne(
-            "SELECT ID, MSG_TEXT, MOBILE_NO, IS_SENT, STATUS, ATTEMPTS, SEND_ATTEMPT, SEND_LOCK,
+            "SELECT ID, MSG_TEXT, MOBILE_NO, IS_GROUP, GROUP_ID, IS_SENT, STATUS, ATTEMPTS, SEND_ATTEMPT, SEND_LOCK,
                     REQUEST_ID, PROVIDER_ID, SERVICE_ID, CUSTOMER_NAME,
                     FILE_PATH, FILE_NAME, FILE_TYPE, CAPTION, CREATED_BY,
                     TO_CHAR(CREATED_AT,'YYYY-MM-DD HH24:MI:SS') AS CREATED_AT_TXT

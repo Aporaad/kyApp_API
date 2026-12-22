@@ -126,8 +126,13 @@ class MessageQueueWriter
         ?string $customerName = null,
         ?string $createdBy = null,
         ?array $destination = null,
+        ?int $groupId = null,
     ): int {
         ['queue' => $queue] = self::tables($channel);
+
+        if ($groupId !== null && $channel !== self::CHANNEL_WHATSAPP) {
+            throw new \InvalidArgumentException('المجموعات متاحة لقناة واتساب فقط / Groups are available for WhatsApp only.');
+        }
 
         // الوجهة تُحلَّل من الاشتراك النشط، والإدراج بلا وجهة مرفوض: صف لا يطابق اشتراكاً نشطاً
         // يعلق في الطابور بلا إرسال أبداً (مسار HTTP يتحقق مبكراً ويعطي 422)
@@ -144,10 +149,10 @@ class MessageQueueWriter
 
         // المعرّف يُسحب قبل الإدراج ويعاد استخدامه هنا — لا تسلسل على هذه الجداول الإرثية
         // The id is computed before the insert and reused here — no sequence on these legacy tables.
-        DB::connection('oracle')->table($queue)->insert([
+        $row = [
             'ID' => $id,
             'MSG_TEXT' => ArabicEncoding::toOracleSearchChars($text),
-            'MOBILE_NO' => $mobile,
+            'MOBILE_NO' => $groupId !== null ? 0 : $mobile,
             'IS_SENT' => 'N',
             'SEND_ATTEMPT' => 0,
             // SERVICE_ID/PROVIDER_ID من الاشتراك النشط — مهمة الإرسال تطابق الصف بهذين
@@ -159,7 +164,14 @@ class MessageQueueWriter
             'CUSTOMER_NAME' => $customerName,
             'CREATED_AT' => DB::raw('SYSDATE'),
             'CREATED_BY' => $createdBy,
-        ]);
+        ];
+
+        if ($channel === self::CHANNEL_WHATSAPP) {
+            $row['IS_GROUP'] = $groupId !== null ? 1 : 0;
+            $row['GROUP_ID'] = $groupId;
+        }
+
+        DB::connection('oracle')->table($queue)->insert($row);
 
         return $id;
     }

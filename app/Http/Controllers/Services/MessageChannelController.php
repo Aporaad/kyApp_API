@@ -12,6 +12,7 @@ use App\Support\Messaging\MessageStatus;
 use App\Support\Messaging\MessageWriter;
 use App\Support\Messaging\WhatsAppDirectSender;
 use App\Support\PermissionResolver;
+use App\Support\WhatsAppGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +50,7 @@ abstract class MessageChannelController extends ServiceBaseController
         $validator = Validator::make($request->all(), [
             'status' => ['nullable', Rule::in(array_merge(['all'], MessageStatus::all()))],
             'source' => ['nullable', Rule::in(['all', 'queue', 'archive'])],
+            'destination' => ['nullable', Rule::in(['all', 'phone', 'group'])],
             'sort' => ['nullable', Rule::in(['created_at', 'updated_at', 'id', 'mobile', 'attempts', 'status'])],
             'dir' => ['nullable', Rule::in(['asc', 'desc'])],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -76,6 +78,7 @@ abstract class MessageChannelController extends ServiceBaseController
             $filters = [
                 'status' => (string) $request->input('status', 'all'),
                 'source' => (string) $request->input('source', 'all'),
+                'destination' => (string) $request->input('destination', 'all'),
                 'search' => trim((string) $request->input('search', '')),
                 'from_date' => $request->input('created_from') ?? $request->input('from'),
                 'to_date' => $request->input('created_to') ?? $request->input('to'),
@@ -122,6 +125,7 @@ abstract class MessageChannelController extends ServiceBaseController
                     'filters_applied' => [
                         'status' => $filters['status'],
                         'source' => $filters['source'],
+                        'destination' => $filters['destination'],
                     ],
                 ],
             ]);
@@ -173,9 +177,12 @@ abstract class MessageChannelController extends ServiceBaseController
             'service_id' => ['nullable', 'integer'],
             'customer_name' => ['nullable', 'string', 'max:250'],
             'mode' => ['nullable', Rule::in(['queue', 'direct'])],
-            'mobile_no' => ['required_without:mobile_nos', 'nullable'],
-            'mobile_nos' => ['required_without:mobile_no', 'nullable', 'array', 'max:50'],
+            'mobile_no' => ['required_without_all:mobile_nos,group_id,group_ids', 'nullable'],
+            'mobile_nos' => ['required_without_all:mobile_no,group_id,group_ids', 'nullable', 'array', 'max:50'],
             'mobile_nos.*' => ['required', 'string'],
+            'group_id' => ['required_without_all:mobile_no,mobile_nos,group_ids', 'nullable', 'integer', 'min:1'],
+            'group_ids' => ['required_without_all:mobile_no,mobile_nos,group_id', 'nullable', 'array', 'max:50'],
+            'group_ids.*' => ['required', 'integer', 'min:1'],
         ];
 
         if ($spec->hasFileFields) {
@@ -205,17 +212,49 @@ abstract class MessageChannelController extends ServiceBaseController
         }
 
         $numbers = $this->resolveNumbers($request);
-        if ($numbers === []) {
+        $groupIds = $this->resolveGroupIds($request);
+        $hasGroups = $groupIds !== [];
+
+        if ($hasGroups && $spec->key !== 'whatsapp') {
             return response()->json([
                 'success' => false,
-                'message' => 'رقم جوال واحد على الأقل مطلوب / At least one mobile number is required.',
+                'message' => 'إرسال المجموعات متاح لقناة واتساب فقط / Group targeting is available for the WhatsApp channel only.',
             ], 422);
         }
 
-        if ($mode === 'direct' && count($numbers) > 20) {
+        if ($hasGroups && $numbers !== []) {
             return response()->json([
                 'success' => false,
-                'message' => 'الإرسال المباشر يقبل 20 رقماً كحد أقصى؛ استخدم الإدراج في الطابور للأعداد الكبيرة / Direct send accepts at most 20 numbers.',
+                'message' => 'لا يمكن خلط أرقام الهاتف والمجموعات في الرسالة نفسها / Do not mix phone numbers and groups in one message.',
+            ], 422);
+        }
+
+        $groups = [];
+        if ($hasGroups) {
+            $active = (new WhatsAppGroup)->activeByIds($groupIds);
+            $missing = array_values(array_filter($groupIds, static fn (int $gid): bool => ! isset($active[$gid])));
+            if ($missing !== []) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'بعض المجموعات غير موجودة أو غير مفعّلة: '.implode(', ', $missing).' / Some groups are missing or inactive.',
+                ], 422);
+            }
+            foreach ($groupIds as $gid) {
+                $groups[] = $active[$gid];
+            }
+        }
+
+        if ($numbers === [] && $groups === []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'رقم جوال أو مجموعة واحدة على الأقل مطلوب / At least one mobile number or group is required.',
+            ], 422);
+        }
+
+        if ($mode === 'direct' && (count($numbers) + count($groups)) > 20) {
+            return response()->json([
+                'success' => false,
+                'message' => 'الإرسال المباشر يقبل 20 وجهة كحد أقصى؛ استخدم الإدراج في الطابور للأعداد الكبيرة / Direct send accepts at most 20 destinations.',
             ], 422);
         }
 
@@ -234,9 +273,28 @@ abstract class MessageChannelController extends ServiceBaseController
                 ], 422);
             }
 
+            $targets = [];
+            foreach ($numbers as $mobile) {
+                $targets[] = [
+                    'IS_GROUP' => 0,
+                    'GROUP_ID' => null,
+                    'MOBILE_NO' => $mobile,
+                    'CUSTOMER_NAME' => $customerName,
+                ];
+            }
+            foreach ($groups as $group) {
+                // G_NAME is copied raw from Oracle — never re-encoded (AGENTS.md §6).
+                $targets[] = [
+                    'IS_GROUP' => 1,
+                    'GROUP_ID' => (int) $group['SEQ'],
+                    'MOBILE_NO' => 0,
+                    'CUSTOMER_NAME' => $group['G_NAME'] ?? null,
+                ];
+            }
+
             $ids = [];
 
-            foreach ($numbers as $mobile) {
+            foreach ($targets as $target) {
                 // المعرّف = أكبر تسلسل بين الطابور والأرشيف + 1 — القاعدة الصريحة في هذا المشروع
                 // The id: highest sequence across queue and archive + 1 — this project's explicit rule.
                 $id = MessageQueueWriter::nextId($spec->key);
@@ -244,11 +302,11 @@ abstract class MessageChannelController extends ServiceBaseController
                 $row = [
                     'ID' => $id,
                     'MSG_TEXT' => $text,
-                    'MOBILE_NO' => $mobile,
+                    'MOBILE_NO' => $target['MOBILE_NO'],
                     'IS_SENT' => 'N',
                     'SERVICE_ID' => $destination['service_id'],
                     'PROVIDER_ID' => $destination['provider_id'],
-                    'CUSTOMER_NAME' => $customerName,
+                    'CUSTOMER_NAME' => $target['CUSTOMER_NAME'],
                     'SEND_ATTEMPT' => 0,
                     'CREATED_AT' => DB::raw('SYSDATE'),
                     'CREATED_BY' => $actor,
@@ -260,6 +318,8 @@ abstract class MessageChannelController extends ServiceBaseController
                         'ATTEMPTS' => 0,
                         'NEXT_ATTEMPT_AT' => DB::raw('SYSDATE'),
                         'SEND_LOCK' => 'N',
+                        'IS_GROUP' => $target['IS_GROUP'],
+                        'GROUP_ID' => $target['GROUP_ID'],
                     ];
                 }
 
@@ -655,6 +715,34 @@ abstract class MessageChannelController extends ServiceBaseController
         }
 
         return array_values(array_unique($numbers));
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function resolveGroupIds(Request $request): array
+    {
+        $raw = [];
+
+        if ($request->filled('group_id')) {
+            $raw[] = $request->input('group_id');
+        }
+
+        foreach ((array) $request->input('group_ids', []) as $g) {
+            $raw[] = $g;
+        }
+
+        $ids = [];
+        foreach ($raw as $value) {
+            if (is_numeric($value)) {
+                $id = (int) $value;
+                if ($id > 0) {
+                    $ids[] = $id;
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
     }
 
     /**

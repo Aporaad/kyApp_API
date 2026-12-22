@@ -259,12 +259,14 @@ final class MessageQuery
         $t = $this->spec->queue;
         $status = MessageStatus::queueExpression('q');
         $joins = ' LEFT JOIN ACCOUNTS.PROVIDERS p ON p.PROVIDER_ID = q.PROVIDER_ID'
-            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = q.SERVICE_ID';
+            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = q.SERVICE_ID'
+            .' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = q.GROUP_ID';
 
         if ($this->spec->hasWorkerState) {
             return "SELECT 'queue' AS SRC, q.ID AS ID, q.MSG_TEXT AS MSG_TEXT,
                     SUBSTR(q.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
                     TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.IS_SENT AS IS_SENT,
+                    NVL(q.IS_GROUP, 0) AS IS_GROUP, q.GROUP_ID AS GROUP_ID, g.G_NAME AS GROUP_NAME,
                     q.STATUS AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                     NVL(q.ATTEMPTS, q.SEND_ATTEMPT) AS ATTEMPTS,
                     TO_CHAR(q.NEXT_ATTEMPT_AT,'YYYY-MM-DD HH24:MI:SS') AS NEXT_ATTEMPT_AT,
@@ -291,6 +293,7 @@ final class MessageQuery
         return "SELECT 'queue' AS SRC, q.ID AS ID, q.MSG_TEXT AS MSG_TEXT,
                 SUBSTR(q.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
                 TO_CHAR(q.MOBILE_NO) AS MOBILE_NO, q.IS_SENT AS IS_SENT,
+                0 AS IS_GROUP, NULL AS GROUP_ID, NULL AS GROUP_NAME,
                 NULL AS QUEUE_STATUS, '".MessageStatus::PENDING."' AS STATUS_EFF,
                 q.SEND_ATTEMPT AS ATTEMPTS,
                 NULL AS NEXT_ATTEMPT_AT, NULL AS CLAIMED_BY, NULL AS CLAIMED_AT,
@@ -311,12 +314,14 @@ final class MessageQuery
         $t = $this->spec->archive;
         $status = MessageStatus::archiveExpression('a');
         $joins = ' LEFT JOIN ACCOUNTS.PROVIDERS p ON p.PROVIDER_ID = a.PROVIDER_ID'
-            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = a.SERVICE_ID';
+            .' LEFT JOIN ACCOUNTS.SERVICES s ON s.SERVICE_ID = a.SERVICE_ID'
+            .' LEFT JOIN ACCOUNTS.W_MSG_GROUP g ON g.SEQ = a.GROUP_ID';
 
         if ($this->spec->hasWorkerState) {
             return "SELECT 'archive' AS SRC, a.ID AS ID, a.MSG_TEXT AS MSG_TEXT,
                     SUBSTR(a.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
                     TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.IS_SENT AS IS_SENT,
+                    NVL(a.IS_GROUP, 0) AS IS_GROUP, a.GROUP_ID AS GROUP_ID, g.G_NAME AS GROUP_NAME,
                     NULL AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                     a.SEND_ATTEMPT AS ATTEMPTS,
                     NULL AS NEXT_ATTEMPT_AT, NULL AS CLAIMED_BY, NULL AS CLAIMED_AT,
@@ -337,6 +342,7 @@ final class MessageQuery
         return "SELECT 'archive' AS SRC, a.ID AS ID, a.MSG_TEXT AS MSG_TEXT,
                 SUBSTR(a.MSG_TEXT,1,400) AS MSG_TEXT_PREVIEW,
                 TO_CHAR(a.MOBILE_NO) AS MOBILE_NO, a.IS_SENT AS IS_SENT,
+                0 AS IS_GROUP, NULL AS GROUP_ID, NULL AS GROUP_NAME,
                 NULL AS QUEUE_STATUS, {$status} AS STATUS_EFF,
                 a.SEND_ATTEMPT AS ATTEMPTS,
                 NULL AS NEXT_ATTEMPT_AT, NULL AS CLAIMED_BY, NULL AS CLAIMED_AT,
@@ -370,10 +376,15 @@ final class MessageQuery
             $parts[] = 'U.SRC = :source';
         }
 
+        if (! empty($f['destination']) && $f['destination'] !== 'all') {
+            $parts[] = $f['destination'] === 'group' ? 'NVL(U.IS_GROUP,0) = 1' : 'NVL(U.IS_GROUP,0) = 0';
+        }
+
         if (! empty($f['search'])) {
             $parts[] = '(U.CUSTOMER_NAME LIKE :search_enc OR U.CUSTOMER_NAME LIKE :search_raw
                          OR U.MOBILE_NO LIKE :search_raw OR U.MSG_TEXT LIKE :search_enc
-                         OR U.MSG_TEXT LIKE :search_raw)';
+                         OR U.MSG_TEXT LIKE :search_raw
+                         OR U.GROUP_NAME LIKE :search_enc OR U.GROUP_NAME LIKE :search_raw)';
         }
 
         if (! empty($f['from_date'])) {
@@ -502,6 +513,9 @@ final class MessageQuery
             'queue_status' => $row['QUEUE_STATUS'] ?? null,
             'is_sent' => $row['IS_SENT'] ?? null,
             'mobile_no' => $row['MOBILE_NO'] ?? null,
+            'is_group' => (int) ($row['IS_GROUP'] ?? 0) === 1,
+            'group_id' => $row['GROUP_ID'] !== null ? (int) $row['GROUP_ID'] : null,
+            'group_name' => $row['GROUP_NAME'] ?? null,
             'customer_name' => $row['CUSTOMER_NAME'] ?? null,
             'message_text' => $text,
             'provider_id' => $row['PROVIDER_ID'] !== null ? (int) $row['PROVIDER_ID'] : null,

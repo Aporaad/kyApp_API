@@ -369,9 +369,20 @@ final class MessageWriter
     private function restoreToQueue(array $row, array $overrides, Request $request, ?string $actor): array
     {
         $id = (int) ($row['ID'] ?? 0);
+        $isGroup = (int) ($overrides['IS_GROUP'] ?? $row['IS_GROUP'] ?? 0) === 1;
+        $groupId = $overrides['GROUP_ID'] ?? $row['GROUP_ID'] ?? null;
         $mobile = $overrides['MOBILE_NO'] ?? $row['MOBILE_NO'] ?? null;
 
-        if ($id === 0 || $mobile === null || (int) $mobile === 0) {
+        if ($id === 0) {
+            return $this->fail(422, 'بيانات الرسالة غير كافية لإعادتها / The message lacks the data needed to resend it.');
+        }
+
+        if ($isGroup) {
+            if ($groupId === null || (int) $groupId <= 0) {
+                return $this->fail(422, 'بيانات المجموعة غير كافية لإعادة الرسالة / The group message lacks a group id.');
+            }
+            $mobile = 0;
+        } elseif ($mobile === null || (int) $mobile === 0) {
             return $this->fail(422, 'بيانات الرسالة غير كافية لإعادتها / The message lacks the data needed to resend it.');
         }
 
@@ -387,7 +398,7 @@ final class MessageWriter
             // النص يُنسخ خاماً بلا أي ترميز (القاعدة الأولى في وصف الصنف)
             // The text is copied raw with no encoding (the class doc's first invariant).
             'MSG_TEXT' => $overrides['MSG_TEXT'] ?? $row['MSG_TEXT'],
-            'MOBILE_NO' => (int) $mobile,
+            'MOBILE_NO' => $isGroup ? 0 : (int) $mobile,
             'IS_SENT' => 'N',
             'SERVICE_ID' => $destination['service_id'],
             'PROVIDER_ID' => $destination['provider_id'],
@@ -403,6 +414,8 @@ final class MessageWriter
                 'ATTEMPTS' => 0,
                 'NEXT_ATTEMPT_AT' => DB::raw('SYSDATE'),
                 'SEND_LOCK' => 'N',
+                'IS_GROUP' => $isGroup ? 1 : 0,
+                'GROUP_ID' => $isGroup ? (int) $groupId : null,
                 'LAST_ERROR_CODE' => null,
                 'ERROR_MSG' => null,
                 'FILE_PATH' => $overrides['FILE_PATH'] ?? $row['FILE_PATH'] ?? null,

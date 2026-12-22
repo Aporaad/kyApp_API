@@ -39,6 +39,7 @@ use App\Http\Controllers\Services\ProviderController;
 use App\Http\Controllers\Services\ServiceConfigController;
 use App\Http\Controllers\Services\SmsController;
 use App\Http\Controllers\Services\WhatsappController;
+use App\Http\Controllers\Services\WhatsAppGroupController;
 use App\Http\Controllers\SessionAdminController;
 use App\Http\Controllers\SettingController;
 use App\Http\Controllers\Stores\IssueOrderController;
@@ -1066,6 +1067,21 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('permission:whatsapp.toggle')
         ->where('id', '[0-9]+');
     Route::post('/whatsapp/messages/{id}/resend', [WhatsappController::class, 'resend'])
+        ->middleware('permission:whatsapp.toggle')
+        ->where('id', '[0-9]+');
+
+    // مجموعات واتساب / WhatsApp groups (W_MSG_GROUP)
+    Route::get('/whatsapp/groups', [WhatsAppGroupController::class, 'index'])
+        ->middleware('permission:whatsapp.view');
+    Route::post('/whatsapp/groups', [WhatsAppGroupController::class, 'store'])
+        ->middleware('permission:whatsapp.create');
+    Route::put('/whatsapp/groups/{id}', [WhatsAppGroupController::class, 'update'])
+        ->middleware('permission:whatsapp.update')
+        ->where('id', '[0-9]+');
+    Route::delete('/whatsapp/groups/{id}', [WhatsAppGroupController::class, 'destroy'])
+        ->middleware('permission:whatsapp.delete')
+        ->where('id', '[0-9]+');
+    Route::post('/whatsapp/groups/{id}/toggle', [WhatsAppGroupController::class, 'toggle'])
         ->middleware('permission:whatsapp.toggle')
         ->where('id', '[0-9]+');
 
