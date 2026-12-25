@@ -205,7 +205,13 @@ final class TailoringFinancialUpdate
         $manual = (int) $snapshot['identity']['manual_bill_no'];
         $custNo = (int) $snapshot['header']['cust_no'];
         $custName = (string) $snapshot['header']['cust_name'];
-        $depositOnly = in_array((int) ($snapshot['header']['bill_kind'] ?? 1), [2, 4], true);
+        // الموقوفة (2) والملغية (3) بعربون فقط؛ العادية (1) والمعلقة (4) بطرفي الفاتورة.
+        // الحالة تُقرأ من الهوية (حيث يخزنها القارئ) مع الرأس كاحتياط.
+        // Stopped (2) and cancelled (3) are deposit-only; ordinary (1) and pending (4)
+        // carry both invoice-value sides. The kind is read from identity (where the
+        // reader stores it), with the header as a fallback.
+        $billKind = (int) ($snapshot['identity']['bill_kind'] ?? $snapshot['header']['bill_kind'] ?? 1);
+        $depositOnly = in_array($billKind, [2, 3], true);
 
         $expectedSingle = self::targetLines($finance, $manual, $custNo, $custName, $depositOnly);
         $expectedMulti = null;

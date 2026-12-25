@@ -58,4 +58,19 @@ final class TailoringEditPolicy
     {
         return self::evaluate($snapshot)['mode'] === 'full';
     }
+
+    /**
+     * ترقية الفاتورة المعلقة (4) إلى عادية (1) عند تفعيل «عميل معروف» — في حالة
+     * «معلقة» فقط، ولا تنطبق على 1 أو 2 أو 3.
+     * Promote a pending bill (4) to ordinary (1) when «known customer» is enabled —
+     * only from the pending state, never from 1, 2 or 3.
+     */
+    public static function promotePendingOnKnownCustomer(int $oldKind, int $requestedKind, bool $custKnown): int
+    {
+        if ($oldKind === 4 && $requestedKind === 4 && $custKnown) {
+            return 1;
+        }
+
+        return $requestedKind;
+    }
 }

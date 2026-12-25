@@ -412,8 +412,21 @@ class TailoringCreateController extends Controller
         $custName = (string) ($customer['cust_name'] ?? '');
         $partyLines = TailoringPosting::groupBeneficiaryLines($payload['models'] ?? [], $custName, $total);
 
-        // الموقوفة والمعلقة تحفظان العربون فقط؛ لا تُرحّل أطراف إجمالي الفاتورة.
-        // Stopped and pending bills post the deposit only, never the invoice-value lines.
+        // الفئة الفعلية تُحسب مرة واحدة هنا قبل القيد وقبل الرأس: الفاتورة بلا عربون
+        // وبلا «عميل معروف» وبلا ربط عامل تُحفظ معلقة (4) — والقيد يتبع الفئة الفعلية
+        // نفسها كي لا يتعارض القيد مع حالة الفاتورة أبداً.
+        // The effective kind is computed once here, before both the entry and the header:
+        // a bill with no deposit, no known customer and no worker link saves suspended (4)
+        // and the entry follows that same effective kind, so the two never disagree.
+        $effectiveKind = ((int) $header['bill_kind'] === 1 && $paid === 0.0
+                            && empty($finance['cust_known'])
+                            && ($customer['worker_type'] ?? null) === null)
+            ? 4 : (int) $header['bill_kind'];
+
+        // الموقوفة (2) والملغية (3) تحفظان العربون فقط؛ العادية (1) والمعلقة (4)
+        // تحتفظان بطرفي تقييد قيمة الفاتورة على العميل.
+        // Stopped (2) and cancelled (3) bills post the deposit only; ordinary (1) and
+        // pending (4) bills keep both invoice-value sides on the customer.
         $entryNo = TailoringPosting::postBill([
             'date' => (string) $payload['date'],
             'manual_no' => $manualNo,
@@ -429,7 +442,7 @@ class TailoringCreateController extends Controller
             'cust_name' => $custName,
             'pieces' => $payload['pieces_count'],
             'party_lines' => $partyLines,
-            'deposit_only' => in_array((int) $header['bill_kind'], [2, 4], true),
+            'deposit_only' => in_array($effectiveKind, [2, 3], true),
         ]);
 
         // 2) الرأس — OHID يتركه الزناد
@@ -482,11 +495,7 @@ class TailoringCreateController extends Controller
             // A bill with no deposit, no known customer and no worker link saves
             // suspended (4) — computed from this payload's own data (the save used to
             // die on "Undefined variable $custKnown").
-            'bills_kinds' => ($header['bill_kind'] === 1 && $paid === 0.0
-                                && empty($finance['cust_known'])
-                                && ($customer['worker_type'] ?? null) === null)
-                ? 4 : (int) $header['bill_kind'],
-            // 'bills_kinds' => (int) $header['bill_kind'],
+            'bills_kinds' => $effectiveKind,
             'branch_no' => $payload['branch_no'],
             'created_by' => $payload['created_by'],
             'created_by_name' => TailoringDocumentWriter::clip($payload['created_by_name'], 100),

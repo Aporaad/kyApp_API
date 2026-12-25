@@ -4,6 +4,8 @@ use App\Models\User;
 use App\Support\PermissionResolver;
 use App\Support\Tailoring\TailoringEditPolicy;
 use App\Support\Tailoring\TailoringEditWriter;
+use App\Support\Tailoring\TailoringFinancialUpdate;
+use App\Support\Tailoring\TailoringPolicy;
 use Illuminate\Database\Connection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -127,6 +129,40 @@ test('the edit policy keeps finance editable while locking content at cutting ha
         ->and($after['mode'])->toBe('financial_safe')
         ->and($after['financial_editable'])->toBeTrue()
         ->and($after['locked_groups'])->toContain('models');
+});
+
+test('a pending bill is promoted to ordinary only when a known customer is enabled', function () {
+    expect(TailoringEditPolicy::promotePendingOnKnownCustomer(4, 4, true))->toBe(1)
+        ->and(TailoringEditPolicy::promotePendingOnKnownCustomer(4, 4, false))->toBe(4)
+        ->and(TailoringEditPolicy::promotePendingOnKnownCustomer(4, 2, true))->toBe(2)
+        ->and(TailoringEditPolicy::promotePendingOnKnownCustomer(1, 1, true))->toBe(1)
+        ->and(TailoringEditPolicy::promotePendingOnKnownCustomer(2, 2, true))->toBe(2)
+        ->and(TailoringEditPolicy::promotePendingOnKnownCustomer(3, 3, true))->toBe(3);
+});
+
+test('matchesInvoice treats pending as full invoice sides and stopped as deposit only', function () {
+    $snapshot = static function (int $billKind): array {
+        return [
+            'identity' => ['manual_bill_no' => 15470, 'bill_kind' => $billKind],
+            'header' => ['cust_no' => 1784, 'cust_name' => 'خالد سالم', 'bill_kind' => $billKind],
+            'finance' => [
+                'total' => '1000', 'paid' => '0',
+                'acc_no' => '12110001', 'acc_no1' => '41210001', 'acc_no2' => '12110001',
+                'cur_no' => 1, 'cur_price' => 1, 'cur_no1' => 1, 'cur_price1' => 1, 'select1' => 1,
+            ],
+            'models' => [],
+            'journal' => [
+                'entry' => ['ENTRY_TYPE_NO' => TailoringPolicy::ENTRY_TYPE_TAILORING],
+                'lines' => [
+                    ['ACC_NO' => '12110001', 'ENTRY_MNT' => '1000', 'INVOICE_NO' => '15470', 'GIVING' => '1784', 'SEQ_PRICE' => null],
+                    ['ACC_NO' => '41210001', 'ENTRY_MNT' => '-1000', 'INVOICE_NO' => '15470', 'GIVING' => '1784', 'SEQ_PRICE' => null],
+                ],
+            ],
+        ];
+    };
+
+    expect(TailoringFinancialUpdate::matchesInvoice($snapshot(4)))->toBeTrue()
+        ->and(TailoringFinancialUpdate::matchesInvoice($snapshot(2)))->toBeFalse();
 });
 
 test('financial edits reject unknown fields before any database write', function () {

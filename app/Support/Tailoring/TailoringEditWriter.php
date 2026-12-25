@@ -56,7 +56,14 @@ final class TailoringEditWriter
             $prepared['date'] = (string) $old['identity']['date'];
             $prepared['manual_no'] = (int) $old['identity']['manual_bill_no'];
             $this->assertEditableIdentity($request, $old);
-            $newKind = (int) $prepared['header']['bill_kind'];
+            // الفاتورة المعلقة (4) فقط تتحول إلى عادية (1) عند تفعيل «عميل معروف».
+            // Only a pending bill (4) is promoted to ordinary (1) when «known customer» is on.
+            $newKind = TailoringEditPolicy::promotePendingOnKnownCustomer(
+                (int) $old['identity']['bill_kind'],
+                (int) $prepared['header']['bill_kind'],
+                (bool) ($prepared['finance']['cust_known'] ?? false)
+            );
+            $prepared['header']['bill_kind'] = $newKind;
             if ($newKind === 3) {
                 $this->changeKindWithoutPosting($newKind, $old, $request, $prepared['finance']);
 
@@ -86,7 +93,7 @@ final class TailoringEditWriter
             $this->applyHeader($prepared, $old, $request);
             $this->applySalesDetail($prepared, $old);
 
-            if ($newKind === 1) {
+            if (in_array($newKind, [1, 4], true)) {
                 if ((int) ($old['identity']['entry_no'] ?? 0) <= 0) {
                     $this->postInvoiceJournal(
                         $old,
@@ -115,8 +122,9 @@ final class TailoringEditWriter
                         (string) $prepared['customer']['cust_name']
                     );
                 }
-            } elseif (in_array($newKind, [2, 4], true) && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
-                // في الحالتين الموقفة (2) والمعلقة (4): لا تُقيَّد الفاتورة بل تُطبَّق أطراف العربون فقط.
+            } elseif ($newKind === 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+                // الموقوفة (2) وحدها تُقيَّد بالعربون فقط؛ المعلقة (4) تحتفظ بطرفي الفاتورة.
+                // Only stopped (2) is deposit-only; pending (4) keeps both invoice-value sides.
                 TailoringFinancialUpdate::apply(
                     $old,
                     $prepared['finance'],
@@ -145,14 +153,20 @@ final class TailoringEditWriter
 
         return $this->transaction(function () use ($request, $billNo, $year, $expected): array {
             $old = $this->lockedSnapshot($billNo, $year, $expected);
-            $newKind = (int) ($request->input('header.bill_kind') ?? $old['identity']['bill_kind']);
+            $finance = $this->financialPayload($request, $old);
+            $requestedKind = (int) ($request->input('header.bill_kind') ?? $old['identity']['bill_kind']);
+            // الفاتورة المعلقة (4) فقط تتحول إلى عادية (1) عند تفعيل «عميل معروف».
+            // Only a pending bill (4) is promoted to ordinary (1) when «known customer» is on.
+            $newKind = TailoringEditPolicy::promotePendingOnKnownCustomer(
+                (int) $old['identity']['bill_kind'],
+                $requestedKind,
+                (bool) ($finance['cust_known'] ?? false)
+            );
             if ($newKind === 3) {
-                $finance = $this->financialPayload($request, $old);
                 $this->changeKindWithoutPosting($newKind, $old, $request, $finance);
 
                 return TailoringEditSnapshot::read($billNo, $year);
             }
-            $finance = $this->financialPayload($request, $old);
             $this->applyPiecePrices($request, $billNo, $year);
             $gross = $this->grossFromPieces($billNo, $year);
             $lineDiscount = round((float) ($finance['line_discount'] ?? 0), 2);
@@ -188,10 +202,10 @@ final class TailoringEditWriter
             $finance['line_discount'] = $lineDiscount;
             $finance['remaining'] = round($total - (float) $finance['paid'], 2);
             $this->assertAccounts($finance);
-            $this->applyFinancialHeader($request, $finance, $old);
+            $this->applyFinancialHeader($request, $finance, $old, $newKind);
             $this->applySalesDetail(['finance' => $finance, 'pieces_count' => $this->pieceCount($billNo, $year), 'gross' => $gross], $old);
 
-            if ($newKind === 1) {
+            if (in_array($newKind, [1, 4], true)) {
                 if ((int) ($old['identity']['entry_no'] ?? 0) <= 0) {
                     $this->postInvoiceJournal(
                         $old,
@@ -213,7 +227,7 @@ final class TailoringEditWriter
                         (string) $old['header']['cust_name']
                     );
                 }
-            } elseif (in_array($newKind, [2, 4], true) && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
+            } elseif ($newKind === 2 && (int) ($old['identity']['entry_no'] ?? 0) > 0) {
                 TailoringFinancialUpdate::apply(
                     $old,
                     $finance,
@@ -429,6 +443,8 @@ final class TailoringEditWriter
                 'year' => (int) $old['identity']['year'],
             ]
         );
+        // الموقوفة (2) وحدها تُقيَّد بالعربون فقط؛ المعلقة (4) تحتفظ بطرفي الفاتورة.
+        // Only stopped (2) is deposit-only; pending (4) keeps both invoice-value sides.
         TailoringFinancialUpdate::apply(
             $old,
             $finance,
@@ -437,7 +453,7 @@ final class TailoringEditWriter
             (int) $old['identity']['manual_bill_no'],
             (int) ($old['header']['cust_no'] ?? 0),
             (string) $old['header']['cust_name'],
-            true
+            $newKind === 2
         );
         $this->touchAudit($old, $request);
     }
@@ -901,7 +917,7 @@ final class TailoringEditWriter
         );
     }
 
-    private function applyFinancialHeader(Request $request, array $finance, array $old): void
+    private function applyFinancialHeader(Request $request, array $finance, array $old, ?int $effectiveKind = null): void
     {
         $set = [];
         $bindings = ['bill_no' => $old['identity']['bill_no'], 'year' => $old['identity']['year']];
@@ -916,7 +932,10 @@ final class TailoringEditWriter
                 $bindings[$key] = $finance[$key] ?? null;
             }
         }
-        if ($request->exists('header.bill_kind')) {
+        if ($effectiveKind !== null) {
+            $set[] = 'BILLS_KINDS = :bill_kind';
+            $bindings['bill_kind'] = $effectiveKind;
+        } elseif ($request->exists('header.bill_kind')) {
             $set[] = 'BILLS_KINDS = :bill_kind';
             $bindings['bill_kind'] = (int) $request->input('header.bill_kind');
         }
