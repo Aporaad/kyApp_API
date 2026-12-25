@@ -129,12 +129,22 @@ class SettingsStore
      */
     public function hot(): array
     {
-        $cached = Cache::get(self::CACHE_KEY);
+        return CacheOnce::remember(
+            self::CACHE_KEY,
+            self::CACHE_TTL,
+            self::MAX_CACHE_BYTES,
+            fn (): array => $this->fetchHot(),
+        );
+    }
 
-        if (is_array($cached)) {
-            return $cached;
-        }
-
+    /**
+     * الإعدادات الساخنة مباشرة من القاعدة (بلا كاش)
+     * The hot settings read straight from Oracle (uncached)
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function fetchHot(): array
+    {
         $slim = [];
 
         foreach ($this->fetch() as $key => $setting) {
@@ -143,10 +153,6 @@ class SettingsStore
             }
 
             $slim[$key] = $this->slim($setting);
-        }
-
-        if (strlen(serialize($slim)) <= self::MAX_CACHE_BYTES) {
-            Cache::put(self::CACHE_KEY, $slim, self::CACHE_TTL);
         }
 
         return $slim;

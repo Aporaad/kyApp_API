@@ -71,19 +71,13 @@ class PermissionResolver
             return [];
         }
 
-        $key = $this->cacheKey($userId);
-        $cached = Cache::get($key);
-
-        if (is_array($cached)) {
-            /** @var list<string> $cached */
-            return $cached;
-        }
-
-        $codes = $this->fetchCodes($userId);
-
-        if (strlen(serialize($codes)) <= self::MAX_CACHE_BYTES) {
-            Cache::put($key, $codes, self::CACHE_TTL);
-        }
+        /** @var list<string> $codes */
+        $codes = CacheOnce::remember(
+            $this->cacheKey($userId),
+            self::CACHE_TTL,
+            self::MAX_CACHE_BYTES,
+            fn (): array => $this->fetchCodes($userId),
+        );
 
         return $codes;
     }

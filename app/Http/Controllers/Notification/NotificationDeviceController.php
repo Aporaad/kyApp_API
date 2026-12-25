@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Notification;
 
 use App\Http\Controllers\Controller;
 use App\Models\UserDevice;
+use App\Support\OracleError;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +13,12 @@ use Illuminate\Validation\ValidationException;
 
 class NotificationDeviceController extends Controller
 {
+    /**
+     * عدد محاولات تسجيل الجهاز عند تصادم مفتاح فريد متزامن
+     * Number of registration attempts on a concurrent unique-key collision
+     */
+    private const REGISTER_ATTEMPTS = 3;
+
     public function register(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -21,22 +29,67 @@ class NotificationDeviceController extends Controller
         ]);
         $userId = (int) $request->user()->getAttribute('USER_ID');
 
-        DB::connection('oracle')->transaction(function () use ($data, $userId): void {
-            // FCM permits one active owner per registration token: logging into a shared device
-            // transfers its push token away from the previous account without deleting biometrics.
-            UserDevice::query()->where('FCM_TOKEN', $data['fcm_token'])
-                ->where('USER_ID', '!=', $userId)->update(['FCM_TOKEN' => null]);
+        $attempts = 0;
 
-            $device = UserDevice::query()->where('USER_ID', $userId)
-                ->where('DEVICE_TOKEN', $data['device_token'])->first();
-            if ($device) {
-                $device->setAttribute('FCM_TOKEN', $data['fcm_token']);
-                $device->setAttribute('PLATFORM', $data['platform']);
-                $device->setAttribute('DEVICE_NAME', $data['device_name'] ?? null);
-                $device->setAttribute('IS_ACTIVATED', 1);
-                $device->setAttribute('NOTIF_ENABLED', 1);
-                $device->setAttribute('LAST_SEEN_AT', now());
-                $device->save();
+        while (true) {
+            try {
+                $this->persistRegistration($data, $userId);
+
+                break;
+            } catch (QueryException $e) {
+                // تصادم متزامن على فهرس فريد: `IX_APP_USER_DEV_FCM` (أو `UK_APP_USER_DEV_TOKEN`).
+                // نعيد المعاملة كاملة فيمرّ التصادم الثاني على مسار التحديث لا الإدراج.
+                // A concurrent unique-index collision: `IX_APP_USER_DEV_FCM` (or
+                // `UK_APP_USER_DEV_TOKEN`). Retry the whole transaction so the second pass
+                // takes the update path instead of inserting again.
+                if (! OracleError::isUniqueViolation($e)) {
+                    throw $e;
+                }
+
+                if ($attempts >= self::REGISTER_ATTEMPTS - 1) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'تعارض في تسجيل الجهاز، يرجى إعادة المحاولة / Device registration conflict, please retry.',
+                    ], 409);
+                }
+
+                $attempts++;
+                usleep(50_000 * $attempts);
+            }
+        }
+
+        return response()->json(['success' => true, 'message' => 'Device registered', 'data' => ['registered' => true]]);
+    }
+
+    /**
+     * حفظ/تحديث صف الجهاز في معاملة واحدة
+     * Create or update the device row in one transaction.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function persistRegistration(array $data, int $userId): void
+    {
+        DB::connection('oracle')->transaction(function () use ($data, $userId): void {
+            // FCM permits one active owner per registration token: clear the token from every
+            // row that holds it — another account, or an older device row of the same user —
+            // before writing it, so IX_APP_USER_DEV_FCM can never collide.
+            UserDevice::query()
+                ->where('FCM_TOKEN', $data['fcm_token'])
+                ->update(['FCM_TOKEN' => null]);
+
+            $deviceQuery = UserDevice::query()
+                ->where('USER_ID', $userId)
+                ->where('DEVICE_TOKEN', $data['device_token']);
+
+            if ($deviceQuery->exists()) {
+                $deviceQuery->update([
+                    'FCM_TOKEN' => $data['fcm_token'],
+                    'PLATFORM' => $data['platform'],
+                    'DEVICE_NAME' => $data['device_name'] ?? null,
+                    'IS_ACTIVATED' => 1,
+                    'NOTIF_ENABLED' => 1,
+                    'LAST_SEEN_AT' => now(),
+                ]);
 
                 return;
             }
@@ -53,8 +106,6 @@ class NotificationDeviceController extends Controller
                 'LAST_SEEN_AT' => now(),
             ]);
         });
-
-        return response()->json(['success' => true, 'message' => 'Device registered', 'data' => ['registered' => true]]);
     }
 
     public function unregister(Request $request): JsonResponse
