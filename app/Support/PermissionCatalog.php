@@ -435,6 +435,21 @@ final class PermissionCatalog
                 'export' => 'تصدير سندات الصرف',
             ],
         ],
+        // مسحوبات العاملين: قسم مستقل (was worker_withdrawals) — مسحوبات نقدية للعاملين
+        // Worker withdrawals: a standalone finance section (was part of payments).
+        'worker_withdrawals' => [
+            'name_ar' => 'مسحوبات العاملين',
+            'core' => [
+                'view' => 'عرض مسحوبات العاملين',
+                'create' => 'إضافة مسحوبة عاملية',
+                'update' => 'تعديل مسحوبة عاملية',
+                'delete' => 'حذف مسحوبة عاملية',
+            ],
+            'extra' => [
+                'print' => 'طباعة مسحوبات العاملين',
+                'export' => 'تصدير مسحوبات العاملين',
+            ],
+        ],
         'fin_search' => [
             'name_ar' => 'البحث عن عملية مالية',
             'core' => ['view' => 'البحث في القيود والسندات'],
@@ -632,8 +647,16 @@ final class PermissionCatalog
         ],
         'notifications' => [
             'name_ar' => 'الإشعارات',
-            'core' => ['view' => 'عرض الإشعارات'],
-            'extra' => ['update' => 'تعديل إعدادات الإشعارات'],
+            'core' => [
+                'view' => 'عرض الإشعارات',
+                'create' => 'إرسال إشعار جديد',
+                'update' => 'تعديل الإشعار',
+                'delete' => 'حذف الإشعار',
+            ],
+            'extra' => [
+                'toggle' => 'إيقاف أو استئناف الإشعار',
+                'settings_manage' => 'إدارة إعدادات الإشعارات',
+            ],
         ],
         // الكشوفات الشخصية: كشف مالي وكشف عمل خاصان بالموظف الحالي دون اختيار حساب
         // Personal statements: financial and work statements scoped to the logged-in employee only.
